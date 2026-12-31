@@ -1,0 +1,583 @@
+:root {
+  --background: #161512;
+  --card: #21201d;
+  --content: #2b2926;
+  --border: #383530;
+  --foreground: #f1f0ec;
+  --muted-foreground: #a09b91;
+  --primary: #81b64c;
+  --primary-foreground: #141413;
+}
+
+html.light {
+  --background: #f2f1ed;
+  --card: #ffffff;
+  --content: #ebe9e4;
+  --border: #d7d4cc;
+  --foreground: #1b1a18;
+  --muted-foreground: #66635b;
+  --primary: #528824;
+  --primary-foreground: #ffffff;
+}
+html.light .text-\[\#81b64c\] {
+  color: #46781d;
+}
+
+html, body {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+@media (min-width: 900px) {
+  html, body {
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+.sq-light { background-color: #ebecd0; }
+.sq-dark  { background-color: #739552; }
+.sq-hl-light { background-color: #f5f682; }
+.sq-hl-dark  { background-color: #b9ca43; }
+.sq-sel { box-shadow: inset 0 0 0 3px rgba(27, 172, 166, 0.95); }
+.sq-hang { box-shadow: inset 0 0 0 3px rgba(202, 52, 49, 0.92); }
+.sq-user-hl { box-shadow: inset 0 0 0 999px rgba(245, 158, 11, 0.42); }
+.sq-hint-from { box-shadow: inset 0 0 0 3.5px rgba(129, 182, 76, 0.95); }
+.sq-wrong-flash { box-shadow: inset 0 0 0 999px rgba(220, 53, 50, 0.46); }
+.sq-legal-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28%;
+  height: 28%;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: rgba(20, 20, 18, 0.24);
+  pointer-events: none;
+  z-index: 22;
+}
+.sq-legal-cap::after {
+  content: '';
+  position: absolute;
+  inset: 7%;
+  border-radius: 9999px;
+  border: 4.5px solid rgba(20, 20, 18, 0.24);
+  pointer-events: none;
+  z-index: 22;
+}
+.sq-retry-cell:hover::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2.5px rgba(255, 255, 255, 0.42);
+  pointer-events: none;
+  z-index: 21;
+}
+@keyframes wrongPieceShake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-8%); }
+  50% { transform: translateX(8%); }
+  78% { transform: translateX(-5%); }
+}
+.piece-wrong-shake { animation: wrongPieceShake 320ms ease-in-out; }
+@keyframes arrowReveal {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+.arrow-fade { animation: arrowReveal 150ms ease-out; }
+@keyframes coachTextIn {
+  0% { opacity: 0.45; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.coach-text-in { animation: coachTextIn 170ms cubic-bezier(0.22, 1, 0.36, 1); }
+.sq-check {
+  background: radial-gradient(circle at center, rgba(235, 50, 50, 0.92) 0%, rgba(215, 25, 25, 0.65) 52%, rgba(215, 25, 25, 0) 80%);
+}
+.eval-fill { transition: height 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+/* Grounded in-SVG base contact shadows give real 3D weight without floating 2D sticker halos */
+.piece-svg { width: 100%; height: 100%; display: block; pointer-events: none; user-select: none; }
+/* Official satin-medal move classification badges (clean, bold, unmistakable) */
+.cls-badge {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1.2px 0 rgba(0, 0, 0, 0.22),
+    0 1.5px 3px rgba(0, 0, 0, 0.34);
+}
+.cls-glyph {
+  width: 78%;
+  height: 78%;
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0.7px 0.5px rgba(0, 0, 0, 0.22));
+}
+.cap-tray {
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+html.light .cap-tray {
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+}
+.cap-piece-icon {
+  width: 19px;
+  height: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 1.2px rgba(0, 0, 0, 0.44));
+}
+.km-fade-mask {
+  -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+}
+.cap-piece-b {
+  filter: drop-shadow(0 0 1.1px rgba(245, 244, 240, 0.78)) drop-shadow(0 1px 1.4px rgba(0, 0, 0, 0.52));
+}
+html.light .cap-piece-b {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.24));
+}
+.cap-piece-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.thin-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.38); border-radius: 9999px; }
+.thin-scroll::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+.eq-bar { transform-origin: bottom; animation: eqPulse 0.65s ease-in-out infinite; }
+.eq-bar:nth-child(2) { animation-delay: 0.16s; }
+.eq-bar:nth-child(3) { animation-delay: 0.32s; }
+.eq-bar:nth-child(4) { animation-delay: 0.1s; }
+
+@keyframes piecePop {
+  0% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+.piece-land { animation: piecePop 130ms ease-out; }
+
+/* ---------- Expressive Flat-Vector Portrait Coach Avatar Rig (17 Expressions) ---------- */
+@keyframes coachBreathe {
+  0%, 100% { transform: scale(1) translateY(0px); }
+  50% { transform: scale(1.01) translateY(0.7px); }
+}
+@keyframes coachNod {
+  0%   { transform: translateY(0px); }
+  30%  { transform: translateY(2.2px) rotate(0.6deg); }
+  65%  { transform: translateY(-0.8px); }
+  100% { transform: translateY(0px); }
+}
+@keyframes coachLeanIn {
+  0%   { transform: scale(1) translateY(0px); }
+  45%  { transform: scale(1.035) translateY(-1px); }
+  100% { transform: scale(1.02) translateY(0px); }
+}
+@keyframes coachAwaken {
+  0%   { transform: scale(1); }
+  36%  { transform: scale(1.055) translateY(-2px); }
+  100% { transform: scale(1.035) translateY(-1px); }
+}
+@keyframes coachRecoil {
+  0%   { transform: translate(0px, 0px) scale(1); }
+  28%  { transform: translate(-2.2px, 1.5px) rotate(-2.5deg) scale(0.98); }
+  100% { transform: translate(0px, 0px) scale(1); }
+}
+@keyframes coachSternShake {
+  0%, 100% { transform: translateX(0px) rotate(0deg); }
+  24% { transform: translateX(-2.2px) rotate(-1.4deg); }
+  52% { transform: translateX(2.0px) rotate(1.2deg); }
+  76% { transform: translateX(-1.1px) rotate(-0.6deg); }
+}
+@keyframes coachExhale {
+  0%   { transform: translateY(0px) rotate(0deg); }
+  100% { transform: translateY(3.2px) rotate(-1.8deg); }
+}
+@keyframes coachCommand {
+  0%   { transform: scale(0.98) translateY(1.5px); }
+  55%  { transform: scale(1.06) translateY(-1.5px); }
+  100% { transform: scale(1.04) translateY(-0.5px); }
+}
+@keyframes coachUnhingedTwitch {
+  0%, 100% { transform: scale(1.05) rotate(0deg); }
+  18% { transform: scale(1.065) rotate(-1.6deg) translate(-1px, 0.5px); }
+  36% { transform: scale(1.055) rotate(1.4deg) translate(1px, -0.5px); }
+  56% { transform: scale(1.06) rotate(-0.8deg); }
+}
+@keyframes coachBrilliantPop {
+  0%   { transform: scale(0.95) translateY(2px); }
+  38%  { transform: scale(1.09) translateY(-3.5px) rotate(-1.5deg); }
+  68%  { transform: scale(1.04) translateY(-1.5px) rotate(1deg); }
+  100% { transform: scale(1.06) translateY(-2.2px) rotate(0deg); }
+}
+@keyframes coachMindblownBurst {
+  0%   { transform: scale(0.94); }
+  32%  { transform: scale(1.10) translateY(-3px) rotate(2deg); }
+  62%  { transform: scale(1.05) translateY(-1px) rotate(-1.5deg); }
+  100% { transform: scale(1.065) translateY(-2px); }
+}
+@keyframes coachSoulDrift {
+  0%   { transform: translateY(0px) rotate(0deg); }
+  45%  { transform: translateY(4px) rotate(-3.5deg) scale(0.975); }
+  100% { transform: translateY(3px) rotate(-2.8deg) scale(0.98); }
+}
+@keyframes coachCrownBounce {
+  0%   { transform: scale(0.95) translateY(2px); }
+  42%  { transform: scale(1.07) translateY(-3px); }
+  100% { transform: scale(1.03) translateY(-1px); }
+}
+@keyframes coachFlameDanceA {
+  0%, 100% { transform: scale(1, 1) translateY(0px) rotate(0deg); opacity: 0.94; }
+  50%      { transform: scale(1.022, 1.032) translateY(-0.8px) rotate(0.7deg); opacity: 1; }
+}
+@keyframes coachFlameDanceB {
+  0%, 100% { transform: scale(1.008, 1.012) translateY(0px) rotate(0deg); opacity: 0.90; }
+  50%      { transform: scale(0.992, 1.028) translateY(-1.0px) rotate(-0.8deg); opacity: 0.98; }
+}
+@keyframes coachArcFlicker {
+  0%, 100% { opacity: 0.92; transform: scale(1); }
+  22%      { opacity: 0.58; transform: scale(1.02) rotate(0.8deg); }
+  36%      { opacity: 1; transform: scale(1.04) rotate(-0.6deg); }
+  68%      { opacity: 0.78; transform: scale(0.99); }
+  82%      { opacity: 1; transform: scale(1.03); }
+}
+@keyframes coachCosmicOrbit {
+  0%, 100% { transform: rotate(0deg) scale(1); opacity: 0.88; }
+  50%      { transform: rotate(5deg) scale(1.04); opacity: 1; }
+}
+@keyframes coachSoulWispFloat {
+  0%, 100% { transform: translateY(0px) rotate(-3deg) scale(0.96); opacity: 0.82; }
+  50%      { transform: translateY(-7px) rotate(4deg) scale(1.04); opacity: 1; }
+}
+@keyframes coachCrownFloat {
+  0%, 100% { transform: translateY(0px) rotate(-1.5deg); }
+  50%      { transform: translateY(-3.5px) rotate(1.5deg); }
+}
+@keyframes coachBurstSpin {
+  0%   { transform: rotate(0deg) scale(0.98); opacity: 0.72; }
+  50%  { transform: rotate(8deg) scale(1.05); opacity: 0.95; }
+  100% { transform: rotate(0deg) scale(0.98); opacity: 0.72; }
+}
+@keyframes coachFlareSweep {
+  0%, 100% { opacity: 0.84; transform: scaleX(0.92) scaleY(0.95); }
+  50% { opacity: 1; transform: scaleX(1.12) scaleY(1.06); }
+}
+@keyframes coachStarPulse {
+  0%, 100% { opacity: 0.82; transform: scale(0.90) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.14) rotate(8deg); }
+}
+@keyframes coachEnergyWisp {
+  0%, 100% { opacity: 0.72; transform: translate(0px, 0px) scale(0.95); }
+  45% { opacity: 1; transform: translate(1.4px, -1.6px) scale(1.07); }
+  75% { opacity: 0.84; transform: translate(-0.8px, -0.8px) scale(1.01); }
+}
+@keyframes coachSparkRise {
+  0%   { opacity: 0; transform: translateY(4px) scale(0.5); }
+  30%  { opacity: 0.98; transform: translateY(0px) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-10px) scale(0.4); }
+}
+@keyframes coachIrisGlowPulse {
+  0%, 100% { opacity: 0.88; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.09); }
+}
+@keyframes coachAuraPulse {
+  0%, 100% { opacity: 0.78; }
+  50% { opacity: 1; }
+}
+
+#coachStage {
+  transition: transform 270ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms ease;
+  transform-origin: 100px 102px;
+}
+#coachBreathWrap { animation: coachBreathe 4.0s ease-in-out infinite; transform-origin: 100px 165px; }
+#coachStage.fx-nod      { animation: coachNod 460ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-lean     { animation: coachLeanIn 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-awaken   { animation: coachAwaken 520ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-recoil   { animation: coachRecoil 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-shake    { animation: coachSternShake 460ms ease-in-out; }
+#coachStage.fx-exhale   { animation: coachExhale 500ms ease-out; }
+#coachStage.fx-command   { animation: coachCommand 560ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-unhinged  { animation: coachUnhingedTwitch 540ms ease-in-out; }
+#coachStage.fx-brilliant { animation: coachBrilliantPop 540ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-mindblown { animation: coachMindblownBurst 560ms cubic-bezier(0.22, 1, 0.36, 1); }
+#coachStage.fx-soul      { animation: coachSoulDrift 600ms ease-out; }
+#coachStage.fx-crowned   { animation: coachCrownBounce 520ms cubic-bezier(0.22, 1, 0.36, 1); }
+.coach-flame-a { animation: coachFlameDanceA 2.2s ease-in-out infinite; transform-origin: 130px 132px; }
+.coach-flame-b { animation: coachFlameDanceB 1.85s ease-in-out infinite; transform-origin: 130px 132px; }
+.coach-arc-a   { animation: coachArcFlicker 0.95s ease-in-out infinite; transform-origin: 130px 130px; }
+.coach-arc-b   { animation: coachArcFlicker 1.25s ease-in-out 0.35s infinite; transform-origin: 130px 130px; }
+.coach-cosmic-orbit { animation: coachCosmicOrbit 2.6s ease-in-out infinite; transform-origin: 130px 130px; }
+.coach-soul-wisp { animation: coachSoulWispFloat 2.1s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-crown-bob { animation: coachCrownFloat 1.9s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-burst-rays { animation: coachBurstSpin 3.4s ease-in-out infinite; transform-origin: 100px 95px; }
+
+#coachBrowOverlayL, #coachBrowOverlayR,
+#coachIrisL, #coachIrisR,
+#coachUpperLidL, #coachUpperLidR,
+#coachLowerLidL, #coachLowerLidR {
+  transition: transform 230ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+#coachFurrow, #coachForeheadLines, #coachUnderEyeShadow, #coachDeepBags,
+#coachDeepCheeks, #coachPaleMask, #coachSmileLines, #coachCheekWarmth,
+#coachTopShadowRect, #coachRimLightRect {
+  transition: opacity 260ms ease;
+}
+/* Explicit eye-top pixel origins so natural blink lids NEVER drift to the top of the SVG viewBox! */
+#coachLidL { transform-origin: 83px 74.5px; transition: transform 88ms ease-in-out; }
+#coachLidR { transform-origin: 117px 74.5px; transition: transform 88ms ease-in-out; }
+.coach-iris-glow { animation: coachIrisGlowPulse 1.35s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-eye-flare { animation: coachFlareSweep 1.35s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-eye-star  { animation: coachStarPulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-energy-wisp { animation: coachEnergyWisp 1.15s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-spark-a { animation: coachSparkRise 1.5s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.coach-spark-b { animation: coachSparkRise 1.8s ease-out 0.55s infinite; transform-box: fill-box; transform-origin: center; }
+.coach-spark-c { animation: coachSparkRise 1.65s ease-out 1.05s infinite; transform-box: fill-box; transform-origin: center; }
+.coach-aura-pulse { animation: coachAuraPulse 2.2s ease-in-out infinite; }
+
+/* ---------- Collapsible Chart + Smoothly Scaling Hero Coach Avatar ---------- */
+#evalGraphCollapse {
+  max-height: 0px;
+  opacity: 0;
+  margin-top: 0px;
+  overflow: hidden;
+  transition: max-height 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease, margin-top 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#evalGraphCollapse.chart-open {
+  max-height: 70px;
+  opacity: 1;
+  margin-top: 6px;
+}
+#chartChevron {
+  display: inline-block;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#chartChevron.open { transform: rotate(90deg); }
+
+#coachCardWrap {
+  transition: padding 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  padding: 12px;
+}
+#coachCardWrap.coach-compact { padding: 8px 10px; }
+
+#btnReplayCoach, #coachAvatarRing {
+  width: 68px;
+  height: 68px;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
+}
+@media (min-width: 640px) {
+  #btnReplayCoach, #coachAvatarRing {
+    width: 96px;
+    height: 96px;
+  }
+}
+#coachCardWrap.coach-compact #btnReplayCoach,
+#coachCardWrap.coach-compact #coachAvatarRing {
+  width: 56px;
+  height: 56px;
+}
+
+#coachBadge {
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1), font-size 320ms ease;
+}
+#coachCardWrap.coach-compact #coachBadge {
+  width: 21px;
+  height: 21px;
+  font-size: 10px;
+}
+
+/* Modal backdrop */
+.modal-backdrop {
+  background: rgba(10, 10, 9, 0.74);
+  backdrop-filter: blur(4px);
+}
+
+/* Luxury subtle hardwood board frame bevel (zero inner dimension shift via box-shadow) */
+.board-frame {
+  box-shadow:
+    0 0 0 2px #342f2a,
+    0 0 0 3px rgba(255, 255, 255, 0.06),
+    0 10px 28px rgba(0, 0, 0, 0.44);
+}
+html.light .board-frame {
+  box-shadow:
+    0 0 0 2px #c8c3b8,
+    0 0 0 3px rgba(0, 0, 0, 0.05),
+    0 10px 24px rgba(0, 0, 0, 0.14);
+}
+
+/* Smooth piece glide animation */
+.piece-glide {
+  transition: transform 145ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* ---------- Clean, Zero-Lag Subtle Ghost Capture (GPU transform + opacity only) ---------- */
+.ghost-piece-w {
+  filter: grayscale(85%) brightness(1.26) contrast(0.90);
+}
+.ghost-piece-b {
+  /* Soft silvery phantom tone so dark captured pieces read subtly on both light & dark squares */
+  filter: invert(0.84) grayscale(90%) brightness(1.12) contrast(0.86);
+}
+
+@keyframes ghostRingSubtle {
+  0%   { opacity: 0.44; transform: translate3d(0, 0, 0) scale(0.56); }
+  100% { opacity: 0;    transform: translate3d(0, 0, 0) scale(1.20); }
+}
+@keyframes ghostRiseClean {
+  0% {
+    opacity: 0.64;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  45% {
+    opacity: 0.36;
+    transform: translate3d(calc(var(--gx, 0%) * 0.55), -16%, 0) scale(0.97, 1.03) rotate(calc(var(--grot, -4deg) * 0.55));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--gx, 0%), -34%, 0) scale(0.92, 1.06) rotate(var(--grot, -4deg));
+  }
+}
+
+.ghost-capture-ring {
+  border: 1.5px solid rgba(255, 255, 255, 0.46);
+  animation: ghostRingSubtle 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+.ghost-spirit-layer {
+  animation: ghostRiseClean 380ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* ---------- Luxury On-King Game Ending Animations ---------- */
+.king-piece-checkmated {
+  transform-origin: 50% 62%;
+  transform: translate(3%, 1%) rotate(25deg) scale(0.92);
+  filter: saturate(0.80) brightness(0.96);
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), filter 320ms ease;
+}
+.king-piece-checkmated-delayed {
+  transition-delay: 1080ms;
+}
+.king-piece-defeated {
+  transform: rotate(-7deg) translateY(3%) scale(0.95);
+  filter: saturate(0.84) brightness(0.94);
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms ease;
+}
+.king-piece-defeated-delayed {
+  transition-delay: 1080ms;
+}
+@keyframes kingVictorLift {
+  0%   { transform: scale(1) translateY(0); }
+  38%  { transform: scale(1.09) translateY(-6%); filter: drop-shadow(0 0 10px rgba(154, 214, 96, 0.72)); }
+  100% { transform: scale(1) translateY(0); filter: drop-shadow(0 1px 2px rgba(0,0,0,0.22)); }
+}
+.king-piece-winner {
+  animation: kingVictorLift 580ms cubic-bezier(0.22, 1, 0.36, 1) 1120ms both;
+}
+
+@keyframes kingTileMorph {
+  0%   { opacity: 0; transform: scale(0.60); border-radius: 14px; }
+  14%  { opacity: 1; transform: scale(1.04); border-radius: 6px; }
+  24%  { opacity: 1; transform: scale(1); border-radius: 4px; }
+  78%  { opacity: 1; transform: scale(1); border-radius: 4px; }
+  94%  { opacity: 0.96; transform: scale(0.36); border-radius: 9999px; }
+  100% { opacity: 0; transform: scale(0.30); border-radius: 9999px; }
+}
+@keyframes kingTileSheen {
+  0%   { transform: translateX(-140%) skewX(-24deg); opacity: 0; }
+  25%  { opacity: 0.55; }
+  100% { transform: translateX(180%) skewX(-24deg); opacity: 0; }
+}
+@keyframes kingPillFloatAbove {
+  0%   { opacity: 0; transform: translate(-50%, 6px) scale(0.85); }
+  14%  { opacity: 1; transform: translate(-50%, 0px) scale(1.03); }
+  24%  { opacity: 1; transform: translate(-50%, 0px) scale(1); }
+  80%  { opacity: 1; transform: translate(-50%, 0px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -6px) scale(0.94); }
+}
+@keyframes kingPillFloatBelow {
+  0%   { opacity: 0; transform: translate(-50%, -6px) scale(0.85); }
+  14%  { opacity: 1; transform: translate(-50%, 0px) scale(1.03); }
+  24%  { opacity: 1; transform: translate(-50%, 0px) scale(1); }
+  80%  { opacity: 1; transform: translate(-50%, 0px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, 6px) scale(0.94); }
+}
+@keyframes kingBadgeSettle {
+  0%   { opacity: 0; transform: scale(0.55); }
+  65%  { opacity: 1; transform: scale(1.14); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes kingHaloRing {
+  0%   { opacity: 0.80; transform: scale(0.82); }
+  100% { opacity: 0; transform: scale(1.66); }
+}
+@keyframes kingStarGlint {
+  0%   { opacity: 0; transform: scale(0.2) rotate(0deg); }
+  35%  { opacity: 0.96; transform: scale(1.18) rotate(22deg); }
+  100% { opacity: 0; transform: scale(0.35) rotate(45deg); }
+}
+
+.king-end-tile {
+  transform-origin: 96% 4%;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 8px 18px rgba(0, 0, 0, 0.36);
+  animation: kingTileMorph 1360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity, border-radius;
+}
+.king-tile-sheen {
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.58) 50%, rgba(255,255,255,0) 100%);
+  animation: kingTileSheen 760ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+.king-winner-ambient {
+  background: radial-gradient(circle at center, rgba(146, 203, 87, 0.30) 0%, rgba(146, 203, 87, 0.08) 56%, rgba(146, 203, 87, 0) 80%);
+}
+.king-end-pill-above {
+  animation: kingPillFloatAbove 1300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.king-end-pill-below {
+  animation: kingPillFloatBelow 1300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.king-corner-badge-delayed {
+  opacity: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 2px 7px rgba(0, 0, 0, 0.44);
+  animation: kingBadgeSettle 260ms cubic-bezier(0.22, 1, 0.36, 1) 1140ms forwards;
+}
+.king-corner-badge-instant {
+  opacity: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 2px 7px rgba(0, 0, 0, 0.44);
+}
+.king-winner-halo-1 {
+  animation: kingHaloRing 740ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+.king-winner-halo-2 {
+  animation: kingHaloRing 840ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+}
+.king-glint {
+  animation: kingStarGlint 740ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

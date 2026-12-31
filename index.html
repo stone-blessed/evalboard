@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skarp · Chess Game Review</title>
+  <meta name="description" content="Client-side Stockfish 19 chess game review with move grading, spoken GM coaching, interactive line previews, and mistake drills. Runs privately in your browser." />
+  <meta name="theme-color" content="#161512" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f2f1ed" media="(prefers-color-scheme: light)" />
+  <link rel="canonical" href="https://stone-blessed.github.io/skarp/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Skarp" />
+  <meta property="og:title" content="Skarp · Stockfish 19 Chess Game Review" />
+  <meta property="og:description" content="Analyze any Chess.com, Lichess, or PGN match privately in your browser with Stockfish 19 WASM, move classifications, spoken GM coach commentary, and interactive mistake drills." />
+  <meta property="og:url" content="https://stone-blessed.github.io/skarp/" />
+  <meta property="og:image" content="https://stone-blessed.github.io/skarp/assets/og-preview.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Skarp · Stockfish 19 Chess Game Review" />
+  <meta name="twitter:description" content="Client-side Stockfish 19 chess game review with move classifications, spoken GM coaching, and mistake drills." />
+  <meta name="twitter:image" content="https://stone-blessed.github.io/skarp/assets/og-preview.png" />
+  <link rel="icon" href="./favicon.ico?v=3" sizes="32x32" />
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg?v=3" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png?v=3" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png?v=3" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <link rel="stylesheet" href="./tailwind.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-[900px]:h-screen min-[900px]:overflow-hidden flex flex-col">
+
+  <!-- Shared Weighted Lacquer-Gloss Gradients for Classic Tournament Pieces -->
+  <svg id="pieceDefsSvg" aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;">
+    <defs>
+      <!-- Two-stage weighted base contact shadow (tight dark AO crease + soft directional tabletop shadow) -->
+      <radialGradient id="ebPieceAO" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#0d110a" stop-opacity="0.46" />
+        <stop offset="56%" stop-color="#0d110a" stop-opacity="0.22" />
+        <stop offset="100%" stop-color="#0d110a" stop-opacity="0" />
+      </radialGradient>
+      <radialGradient id="ebPieceCast" cx="48%" cy="50%" r="52%">
+        <stop offset="0%" stop-color="#12160d" stop-opacity="0.28" />
+        <stop offset="62%" stop-color="#12160d" stop-opacity="0.12" />
+        <stop offset="100%" stop-color="#12160d" stop-opacity="0" />
+      </radialGradient>
+      <!-- Weighted Lacquered Ivory White -->
+      <linearGradient id="ebWGrad" x1="0.10" y1="0.06" x2="0.90" y2="0.94">
+        <stop offset="0%" stop-color="#ffffff" />
+        <stop offset="34%" stop-color="#faf8f2" />
+        <stop offset="70%" stop-color="#e5e1d5" />
+        <stop offset="92%" stop-color="#ccc6b6" />
+        <stop offset="100%" stop-color="#dbd6c8" />
+      </linearGradient>
+      <radialGradient id="ebWOrb" cx="32%" cy="26%" r="70%">
+        <stop offset="0%" stop-color="#ffffff" />
+        <stop offset="46%" stop-color="#f7f5ee" />
+        <stop offset="84%" stop-color="#d8d3c5" />
+        <stop offset="100%" stop-color="#c3bdb0" />
+      </radialGradient>
+      <linearGradient id="ebWSpec" x1="0" y1="0" x2="0.7" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
+        <stop offset="55%" stop-color="#ffffff" stop-opacity="0.48" />
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+      </linearGradient>
+      <!-- Weighted Lacquered Satin Ebony Black -->
+      <linearGradient id="ebBGrad" x1="0.08" y1="0.05" x2="0.92" y2="0.94">
+        <stop offset="0%" stop-color="#696661" />
+        <stop offset="20%" stop-color="#484642" />
+        <stop offset="54%" stop-color="#2a2926" />
+        <stop offset="86%" stop-color="#151413" />
+        <stop offset="100%" stop-color="#2d2c29" />
+      </linearGradient>
+      <radialGradient id="ebBOrb" cx="30%" cy="24%" r="70%">
+        <stop offset="0%" stop-color="#7c7872" />
+        <stop offset="38%" stop-color="#42403c" />
+        <stop offset="80%" stop-color="#201f1d" />
+        <stop offset="100%" stop-color="#121110" />
+      </radialGradient>
+      <linearGradient id="ebBSpec" x1="0" y1="0" x2="0.7" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54" />
+        <stop offset="52%" stop-color="#ffffff" stop-opacity="0.18" />
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <!-- Slim Top Bar (locked height on desktop so header never shifts board size) -->
+  <header class="shrink-0 flex flex-wrap min-[900px]:flex-nowrap min-[900px]:h-11 items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--border)] bg-[var(--card)]/90">
+    <div class="flex flex-wrap min-[900px]:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
+      <button id="btnOpenImport" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-extrabold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer shadow-sm shrink-0">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+        <span>New Review</span>
+      </button>
+      <div class="inline-flex items-center gap-1.5 shrink-0">
+        <img src="./assets/favicon.svg?v=3" alt="" class="w-5 h-5 rounded-[5px] shrink-0" />
+        <span class="text-sm font-extrabold tracking-tight text-[var(--foreground)]">Skarp</span>
+      </div>
+      <span id="engineBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-[#81b64c]/15 text-[#81b64c] border border-[#81b64c]/30 shrink-0">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#81b64c]"></span>
+        Stockfish 19
+      </span>
+      <button id="perspectivePill" type="button" title="Click to switch perspective (You: White / You: Black / Spectating)" class="hidden inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold border transition cursor-pointer hover:brightness-110 shrink-0"></button>
+      <span id="openingSubtitle" class="hidden xl:inline text-xs text-[var(--muted-foreground)] truncate"></span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full min-[900px]:shrink-0">
+      <button id="btnCoachVoice" type="button" title="Toggle talking coach (V)" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold bg-[#81b64c]/15 text-[#81b64c] border border-[#81b64c]/40 hover:bg-[#81b64c]/25 transition cursor-pointer">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="1.8" width="5" height="7.6" rx="2.5"/><path d="M3.2 7.5a4.8 4.8 0 0 0 9.6 0M8 12.3v2.1M5.6 14.4h4.8"/></svg><span>Coach: ON</span>
+      </button>
+      <button id="btnVoiceSpeed" type="button" title="Cycle coach speaking speed" class="px-2 py-1 rounded-md text-xs font-mono font-semibold bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer tabular-nums">1.00×</button>
+      <button id="btnSound" type="button" title="Toggle board move sounds" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6h2.6L8.5 3.2v9.6L5.1 10H2.5a.8.8 0 0 1-.8-.8V6.8a.8.8 0 0 1 .8-.8z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M13 3.8a5.9 5.9 0 0 1 0 8.4"/></svg><span>SFX</span>
+      </button>
+      <button id="btnThreats" type="button" title="Highlight hanging pieces (T)" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13L13 3M9.5 3H13v3.5M13 13L3 3M6.5 3H3v3.5"/></svg><span>Threats</span>
+      </button>
+      <button id="btnArrowTop" type="button" title="Toggle best-move arrow (A)" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold bg-[#81b64c]/15 text-[#81b64c] border border-[#81b64c]/40 hover:bg-[#81b64c]/25 transition cursor-pointer">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12.5L12.5 3.5M6.5 3.5h6v6"/></svg><span>Best Arrow</span>
+      </button>
+      <button id="btnFlipTop" type="button" title="Flip board (F)" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 13V3.2M2.8 5.5L5.2 3 7.6 5.5M10.8 3v9.8M8.4 10.5L10.8 13l2.4-2.5"/></svg><span>Flip</span>
+      </button>
+      <button id="btnOpenSettings" type="button" title="Settings" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer">
+        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><line x1="2.5" y1="4" x2="13.5" y2="4"/><circle cx="6" cy="4" r="1.5" fill="currentColor"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><circle cx="10.5" cy="8" r="1.5" fill="currentColor"/><line x1="2.5" y1="12" x2="13.5" y2="12"/><circle cx="5.5" cy="12" r="1.5" fill="currentColor"/></svg><span>Settings</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Viewport-Fitted Cockpit -->
+  <main class="flex-1 min-h-0 p-2.5 grid grid-cols-1 min-[900px]:grid-cols-[minmax(320px,45%)_minmax(0,1fr)] xl:grid-cols-[minmax(420px,45%)_minmax(0,1fr)] gap-2.5">
+
+    <!-- LEFT STAGE -->
+    <section class="flex flex-col gap-1.5 min-h-0 min-w-0">
+      <div id="topPlayerBar" class="shrink-0 h-10 overflow-hidden whitespace-nowrap flex items-center justify-between gap-2 px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"></div>
+
+      <div class="sm:hidden shrink-0 flex items-center gap-2">
+        <div class="relative flex-1 h-5 rounded overflow-hidden bg-[#2b2927] border border-[var(--border)]">
+          <div id="evalFillMobile" class="eval-fill h-full bg-[#f4f4f2]" style="width: 50%;"></div>
+          <span id="evalLabelMobile" class="absolute inset-0 flex items-center justify-center text-xs font-bold tabular-nums mix-blend-difference text-white">+0.00</span>
+        </div>
+      </div>
+
+      <div id="boardStageWrap" class="flex-1 min-h-[280px] min-[900px]:min-h-0 flex items-center justify-center overflow-hidden">
+        <div id="boardAssembly" class="flex items-stretch gap-2">
+          <div id="evalBarDesktop" class="hidden sm:flex flex-col w-8 shrink-0 rounded-md overflow-hidden bg-[#2b2927] border border-[var(--border)] relative select-none" aria-label="Evaluation bar">
+            <div id="evalTopText" class="z-10 text-center text-[10px] tracking-tighter font-bold tabular-nums pt-1 text-[#f4f4f2] leading-none"></div>
+            <div class="flex-1"></div>
+            <div id="evalFillDesktop" class="eval-fill absolute bottom-0 left-0 right-0 bg-[#f4f4f2]" style="height: 50%;"></div>
+            <div id="evalBottomText" class="z-10 text-center text-[10px] tracking-tighter font-bold tabular-nums pb-1 text-[#1f1d1b] leading-none"></div>
+          </div>
+
+          <div id="boardBox" class="board-frame relative select-none shrink-0 rounded-lg" style="width: 440px; height: 440px;">
+            <div id="boardClip" class="relative w-full h-full rounded-[6px] overflow-hidden">
+              <div id="boardGrid" class="board-grid w-full h-full"></div>
+              <svg id="arrowOverlay" viewBox="0 0 800 800" class="absolute inset-0 w-full h-full pointer-events-none z-20">
+                <defs>
+                  <marker id="arrowHeadGreen" markerWidth="4.2" markerHeight="4.2" refX="2.8" refY="2.1" orient="auto">
+                    <polygon points="0 0, 4.2 2.1, 0 4.2" fill="rgba(129, 182, 76, 0.92)" />
+                  </marker>
+                  <marker id="arrowHeadBlue" markerWidth="4.2" markerHeight="4.2" refX="2.8" refY="2.1" orient="auto">
+                    <polygon points="0 0, 4.2 2.1, 0 4.2" fill="rgba(92, 139, 176, 0.90)" />
+                  </marker>
+                  <marker id="arrowHeadGold" markerWidth="4.4" markerHeight="4.4" refX="2.9" refY="2.2" orient="auto">
+                    <polygon points="0 0, 4.4 2.2, 0 4.4" fill="rgba(247, 198, 49, 0.96)" />
+                  </marker>
+                  <marker id="arrowHeadRed" markerWidth="4.0" markerHeight="4.0" refX="2.7" refY="2.0" orient="auto">
+                    <polygon points="0 0, 4.0 2.0, 0 4.0" fill="rgba(202, 52, 49, 0.85)" />
+                  </marker>
+                  <marker id="arrowHeadOrange" markerWidth="4.2" markerHeight="4.2" refX="2.8" refY="2.1" orient="auto">
+                    <polygon points="0 0, 4.2 2.1, 0 4.2" fill="rgba(245, 158, 11, 0.88)" />
+                  </marker>
+                </defs>
+                <g id="arrowLayer"></g>
+              </svg>
+            </div>
+            <!-- Overflow-visible overlay for spectral ghost captures & King ending badges -->
+            <div id="boardFxLayer" class="absolute inset-0 pointer-events-none z-30 overflow-visible"></div>
+            <div id="kingEndLayer" class="absolute inset-0 pointer-events-none z-30 overflow-visible"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="bottomPlayerBar" class="shrink-0 h-10 overflow-hidden whitespace-nowrap flex items-center justify-between gap-2 px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"></div>
+
+      <div class="shrink-0 min-h-[40px] py-1 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 px-2 sm:px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="btnStart" title="Start (Home)" type="button" class="inline-flex items-center justify-center px-1.5 sm:px-2 py-1.5 rounded-md text-xs font-semibold bg-[var(--content)] hover:bg-[var(--border)] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3.5 h-3.5" fill="currentColor"><rect x="2.5" y="3" width="2" height="10" rx="0.8"/><path d="M13 3.2L6.2 8 13 12.8V3.2z"/></svg></button>
+          <button id="btnPrev" title="Previous (←)" type="button" class="inline-flex items-center justify-center px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--content)] hover:bg-[var(--border)] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3.5 h-3.5" fill="currentColor"><path d="M11.5 3L4.5 8l7 5V3z"/></svg></button>
+          <button id="btnPlay" title="Voice-synced Auto-play (Space)" type="button" class="inline-flex items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer min-w-[60px] sm:min-w-[66px] disabled:opacity-40 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3 h-3 shrink-0" fill="currentColor"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z"/></svg><span>Play</span></button>
+          <button id="btnNext" title="Next (→)" type="button" class="inline-flex items-center justify-center px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--content)] hover:bg-[var(--border)] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3.5 h-3.5" fill="currentColor"><path d="M4.5 3l7 5-7 5V3z"/></svg></button>
+          <button id="btnEnd" title="End (End)" type="button" class="inline-flex items-center justify-center px-1.5 sm:px-2 py-1.5 rounded-md text-xs font-semibold bg-[var(--content)] hover:bg-[var(--border)] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3.5 h-3.5" fill="currentColor"><path d="M3 3.2L9.8 8 3 12.8V3.2z"/><rect x="11.5" y="3" width="2" height="10" rx="0.8"/></svg></button>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span id="plyCounter" class="text-xs font-mono tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">0 / 0</span>
+          <button id="btnDrillMode" type="button" title="Practice fixing your mistakes & misses (D)" class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold whitespace-nowrap bg-[#1baca6]/15 text-[#1baca6] border border-[#1baca6]/35 hover:bg-[#1baca6]/25 transition cursor-pointer tabular-nums disabled:opacity-40 disabled:cursor-not-allowed">
+            <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="0.6" fill="currentColor"/></svg><span>0/0</span>
+          </button>
+          <button id="btnNextKey" type="button" title="Jump to next key moment (K)" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+            <span>Key</span><svg viewBox="0 0 16 16" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5M8.5 4l4 4-4 4"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COCKPIT -->
+    <section class="flex flex-col gap-2 min-h-0 min-w-0">
+
+      <!-- 1. Collapsible Dual-Mode Graph -->
+      <div class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <button id="btnToggleChart" type="button" title="Open or close Advantage & Move Time charts (G)" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)] transition cursor-pointer whitespace-nowrap">
+              <span id="chartChevron">▸</span>
+              <span>Charts</span>
+            </button>
+            <button id="btnGraphEval" type="button" class="px-1.5 py-0.5 rounded text-xs font-bold cursor-pointer whitespace-nowrap">Advantage</button>
+            <button id="btnGraphTime" type="button" class="px-1.5 py-0.5 rounded text-xs font-bold cursor-pointer whitespace-nowrap">Move Time</button>
+          </div>
+          <span id="graphHoverReadout" class="hidden sm:inline font-mono tabular-nums text-[var(--muted-foreground)] truncate cursor-pointer">Click Charts to open</span>
+        </div>
+        <div id="evalGraphCollapse">
+          <div id="evalGraphWrap" class="w-full rounded overflow-hidden border border-[var(--border)] cursor-pointer select-none"></div>
+        </div>
+      </div>
+
+      <!-- 2. Talking GM Coach Card -->
+      <div id="coachCardWrap" class="shrink-0 rounded-lg bg-[var(--card)] border border-[var(--border)] space-y-2">
+        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <button id="btnReplayCoach" type="button" title="Click to hear GM Coach speak (R)" class="relative rounded-full shrink-0 cursor-pointer group focus:outline-none">
+              <svg id="coachOuterFxSvg" viewBox="0 0 260 260" class="hidden absolute -inset-[17%] w-[134%] h-[134%] pointer-events-none overflow-visible z-10 select-none" aria-hidden="true"></svg>
+              <div id="coachAvatarRing" class="relative z-[1] rounded-full overflow-hidden border-2 border-[#81b64c]/65 bg-[#35322e] shadow-md ring-2 ring-black/25">
+                <svg id="coachAvatarSvg" viewBox="0 0 200 200" class="w-full h-full block transition-transform duration-200 group-hover:scale-105 select-none pointer-events-none" aria-label="Animated GM Coach"></svg>
+              </div>
+              <div id="coachBadge" class="cls-badge absolute z-20 -bottom-0.5 -right-0.5 rounded-full flex items-center justify-center font-extrabold border-2 border-white/95"></div>
+            </button>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-1.5 mb-0.5">
+                <span class="px-1.5 py-0.5 rounded bg-[#b33430] text-white text-[10px] font-black tracking-wide leading-none shadow-sm">GM</span>
+                <span class="text-xs font-extrabold tracking-tight text-[var(--foreground)]">Coach</span>
+                <span id="coachMoodPill" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider leading-none border border-[#81b64c]/45 bg-[#81b64c]/15 text-[#81b64c] select-none transition whitespace-nowrap">Chill</span>
+                <span id="coachEvalPill" class="px-1.5 py-0.5 rounded text-[11px] font-mono font-bold tabular-nums whitespace-nowrap border border-[var(--border)] bg-[var(--content)]">0.0</span>
+                <span id="voicePillBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--border)] tabular-nums"></span>
+                <span id="coachSpeakingEq" class="hidden inline-flex items-end gap-0.5 h-3 px-1">
+                  <span class="eq-bar w-0.5 h-3 rounded-full bg-[#81b64c]"></span>
+                  <span class="eq-bar w-0.5 h-3 rounded-full bg-[#81b64c]"></span>
+                  <span class="eq-bar w-0.5 h-3 rounded-full bg-[#81b64c]"></span>
+                  <span class="eq-bar w-0.5 h-3 rounded-full bg-[#81b64c]"></span>
+                </span>
+              </div>
+              <div id="coachTitle" class="text-xs font-bold text-[var(--foreground)] leading-snug truncate"></div>
+              <div id="coachMeta" class="text-[11px] text-[var(--muted-foreground)] tabular-nums truncate"></div>
+            </div>
+          </div>
+
+          <div id="coachActions" class="w-full sm:w-auto flex flex-wrap items-center justify-start sm:justify-end gap-1 shrink-0">
+            <button id="btnStartReviewInline" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-extrabold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer shadow-sm">
+              <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span>Start Review</span>
+            </button>
+            <button id="btnSpeakNow" type="button" title="Replay coach commentary (R)" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--content)] border border-[var(--border)] hover:border-[#81b64c] hover:text-[#81b64c] transition cursor-pointer">
+              <svg viewBox="0 0 18 18" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="2.5" y1="7" x2="2.5" y2="11"/><line x1="5.75" y1="4.5" x2="5.75" y2="13.5"/><line x1="9" y1="2.5" x2="9" y2="15.5"/><line x1="12.25" y1="5" x2="12.25" y2="13"/><line x1="15.5" y1="7.2" x2="15.5" y2="10.8"/></svg><span>Speak</span>
+            </button>
+            <button id="btnRetry" type="button" class="hidden inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold bg-[#1baca6]/15 text-[#1baca6] border border-[#1baca6]/40 hover:bg-[#1baca6]/25 transition cursor-pointer">
+              <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 6.5A5.2 5.2 0 1 1 4 11.4M3.2 3v3.5h3.5"/></svg><span>Retry</span>
+            </button>
+            <button id="btnPreviewLine" type="button" title="Step through Stockfish 19's suggested line" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer shadow-sm">
+              <svg viewBox="0 0 16 16" class="w-3 h-3 shrink-0" fill="currentColor"><path d="M4 2.8L13 8l-9 5.2V2.8z"/></svg><span>Show Moves</span>
+            </button>
+            <div id="pvRightControls" class="hidden inline-flex items-center gap-0.5 p-0.5 rounded-md bg-[#81b64c]/15 border border-[#81b64c]/55 shadow-sm">
+              <button id="btnPvPrevRight" type="button" title="Previous move in line (←)" class="inline-flex items-center justify-center px-1.5 py-1 rounded text-xs font-bold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3 h-3" fill="currentColor"><path d="M11 3L4.5 8 11 13V3z"/></svg></button>
+              <span id="pvStepCounterRight" class="px-1.5 text-[11px] font-mono font-bold tabular-nums text-[#81b64c] select-none">1/1</span>
+              <button id="btnPvNextRight" type="button" title="Next move in line (→)" class="inline-flex items-center justify-center px-1.5 py-1 rounded text-xs font-bold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"><svg viewBox="0 0 16 16" class="w-3 h-3" fill="currentColor"><path d="M5 3l6.5 5L5 13V3z"/></svg></button>
+              <button id="btnPvAutoRight" type="button" title="Voice-synced auto-play line (Space)" class="inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-[var(--content)] text-[var(--foreground)] border border-[var(--border)] hover:border-[#81b64c] transition cursor-pointer">Auto</button>
+              <button id="btnPvExitRight" type="button" title="Exit line preview (Esc)" class="inline-flex items-center justify-center px-1.5 py-1 rounded text-xs font-bold bg-[#ca3431]/90 text-white hover:bg-[#ca3431] transition cursor-pointer"><svg viewBox="0 0 16 16" class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+            </div>
+          </div>
+        </div>
+
+        <p id="coachText" class="text-xs leading-snug text-[var(--foreground)] bg-[var(--content)]/65 px-2.5 py-1.5 rounded-md border border-[var(--border)]/70"></p>
+
+        <!-- High-Contrast Retry Challenge Bar -->
+        <div id="retryBanner" class="hidden flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs border-2 border-[#1baca6] shadow-sm" style="background: rgba(27, 172, 166, 0.16);">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="px-1.5 py-0.5 rounded bg-[#1baca6] text-white text-[10px] font-extrabold shrink-0">DRILL</span>
+            <span id="retryBannerText" class="font-semibold text-[var(--foreground)] truncate">Find Stockfish 19's best move!</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="retryHint" type="button" class="px-2.5 py-1 rounded-md bg-[#5c8bb0] hover:brightness-110 text-white font-bold cursor-pointer shadow-sm transition">Hint</button>
+            <button id="retryNextDrill" type="button" class="hidden px-2.5 py-1 rounded-md bg-[#81b64c] hover:brightness-110 text-[#111] font-extrabold cursor-pointer shadow-sm transition">Next Drill →</button>
+            <button id="retryExit" type="button" class="px-2.5 py-1 rounded-md bg-[var(--content)] hover:bg-[var(--border)] text-[var(--foreground)] border border-[var(--border)] font-bold cursor-pointer transition">Done</button>
+          </div>
+        </div>
+
+        <div id="bestLineInline" class="hidden flex items-center gap-1 text-xs bg-[var(--content)] px-2 py-1 rounded-md overflow-x-auto whitespace-nowrap thin-scroll">
+          <span id="bestLineLabel" class="font-semibold text-[#81b64c] shrink-0 mr-0.5">Best:</span>
+          <div id="bestLineMoves" class="flex items-center gap-1 font-mono"></div>
+        </div>
+
+        <div id="keyMomentsBar" class="km-fade-mask relative flex items-center gap-1.5 overflow-x-auto whitespace-nowrap thin-scroll pt-1 pr-5 border-t border-[var(--border)]">
+          <span class="text-xs font-semibold text-[var(--muted-foreground)] shrink-0">Key:</span>
+          <div id="keyMomentChips" class="flex items-center gap-1"></div>
+        </div>
+      </div>
+
+      <!-- 3. Bottom Dual Pane -->
+      <div class="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <!-- Bottom-Left: Summary + Classifications -->
+        <div class="flex flex-col justify-between p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] min-h-0 overflow-y-auto thin-scroll gap-2">
+          <div class="space-y-1.5">
+            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 text-center">
+              <div id="sumWhiteCard" class="py-1 px-2 rounded-md bg-[#f4f4f2] text-[#1a1918] shadow-sm min-w-0 border border-transparent">
+                <div class="flex items-center justify-center gap-1 text-xs font-semibold">
+                  <span class="truncate opacity-80" id="sumWhiteName">White</span>
+                  <span id="sumWhiteYou" class="hidden px-1 py-0 rounded bg-[#81b64c] text-[#111] text-[10px] font-extrabold shrink-0">YOU</span>
+                </div>
+                <div class="flex flex-wrap items-baseline justify-center gap-x-1 gap-y-0">
+                  <span id="accWhiteBox" class="text-sm xl:text-base font-extrabold tabular-nums">—</span>
+                  <span id="ratingWhiteBox" class="text-[11px] font-bold opacity-70 tabular-nums"></span>
+                </div>
+              </div>
+              <div class="text-xs font-semibold text-[var(--muted-foreground)] leading-tight">
+                <div>Acc%</div>
+                <div class="opacity-70">Est.</div>
+              </div>
+              <div id="sumBlackCard" class="py-1 px-2 rounded-md bg-[#2b2927] text-[#f4f4f2] shadow-sm min-w-0 border border-transparent">
+                <div class="flex items-center justify-center gap-1 text-xs font-semibold">
+                  <span class="truncate opacity-90" id="sumBlackName">Black</span>
+                  <span id="sumBlackYou" class="hidden px-1 py-0 rounded bg-[#81b64c] text-[#111] text-[10px] font-extrabold shrink-0">YOU</span>
+                </div>
+                <div class="flex flex-wrap items-baseline justify-center gap-x-1 gap-y-0">
+                  <span id="accBlackBox" class="text-sm xl:text-base font-extrabold tabular-nums">—</span>
+                  <span id="ratingBlackBox" class="text-[11px] font-bold opacity-75 tabular-nums"></span>
+                </div>
+              </div>
+            </div>
+            <div id="phaseTable" class="grid grid-cols-3 gap-1 pt-1 border-t border-[var(--border)]"></div>
+          </div>
+
+          <div class="pt-1 border-t border-[var(--border)] flex-1 flex flex-col justify-center">
+            <div id="classBreakdown" class="space-y-0.5"></div>
+          </div>
+        </div>
+
+        <!-- Bottom-Right: Live Move Sheet -->
+        <div class="flex flex-col p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] min-h-[240px] min-[900px]:min-h-0">
+          <div class="shrink-0 flex items-center justify-between gap-1.5 pb-1.5 mb-1 border-b border-[var(--border)]">
+            <div class="flex items-center gap-1">
+              <button data-filter="all" type="button" class="move-filter px-2 py-0.5 rounded text-xs font-semibold cursor-pointer">All</button>
+              <button data-filter="key" type="button" class="move-filter px-2 py-0.5 rounded text-xs font-semibold cursor-pointer">Key</button>
+              <button data-filter="errors" type="button" class="move-filter px-2 py-0.5 rounded text-xs font-semibold cursor-pointer">Errors</button>
+            </div>
+            <button id="btnCopyPgn" type="button" class="px-2 py-0.5 rounded text-xs font-medium bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Copy PGN</button>
+          </div>
+          <div id="movesList" class="relative flex-1 min-h-0 overflow-y-auto thin-scroll space-y-0.5 pr-0.5"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- START GAME REVIEW / IMPORT MODAL -->
+  <div id="importModal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3">
+    <div class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-[#81b64c]/15 border border-[#81b64c]/40 flex items-center justify-center text-[#81b64c] shrink-0">
+            <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
+          </div>
+          <div class="min-w-0">
+            <h2 id="importModalTitle" class="text-sm font-extrabold text-[var(--foreground)]">Start Game Review</h2>
+            <p class="text-xs text-[var(--muted-foreground)] truncate">Enter your PGN or fetch a recent match · Runs privately in your browser with Stockfish 19</p>
+          </div>
+        </div>
+        <button id="btnCloseImport" type="button" title="Close" class="p-1.5 rounded-md bg-[var(--content)] hover:bg-[var(--border)] cursor-pointer transition shrink-0">
+          <svg viewBox="0 0 16 16" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+
+      <!-- Tabs -->
+      <div class="flex items-center gap-1 px-4 pt-2.5 border-b border-[var(--border)] bg-[var(--content)]/40">
+        <button data-import-tab="pgn" type="button" class="import-tab px-3 py-1.5 text-xs font-bold border-b-2 cursor-pointer transition">Paste PGN</button>
+        <button data-import-tab="chesscom" type="button" class="import-tab px-3 py-1.5 text-xs font-bold border-b-2 cursor-pointer transition">Chess.com</button>
+        <button data-import-tab="lichess" type="button" class="import-tab px-3 py-1.5 text-xs font-bold border-b-2 cursor-pointer transition">Lichess</button>
+        <button data-import-tab="recent" type="button" class="import-tab inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border-b-2 cursor-pointer transition">
+          <span>Saved Reviews</span>
+          <span id="recentCountBadge" class="hidden px-1.5 py-0 rounded-full text-[10px] font-extrabold bg-[#81b64c]/20 text-[#81b64c] tabular-nums">0</span>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto thin-scroll space-y-3 flex-1">
+        <!-- Tab 1: Paste PGN -->
+        <div id="tabPanel-pgn" class="space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <label for="pgnInput" class="text-xs font-semibold text-[var(--muted-foreground)]">Paste PGN or drop a <code class="text-[var(--foreground)]">.pgn</code> file below</label>
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--content)] border border-[var(--border)] hover:border-[#81b64c] text-[var(--foreground)] cursor-pointer transition">
+              <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V2.5M4.8 5.5L8 2.3l3.2 3.2M2.5 10.8v1.7a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.7"/></svg>
+              <span>Upload .pgn</span>
+              <input id="pgnFileInput" type="file" accept=".pgn,.txt,text/plain" class="hidden" />
+            </label>
+          </div>
+          <textarea id="pgnInput" rows="8" placeholder="Paste your game PGN from Chess.com, Lichess, or an OTB scoresheet here..." class="w-full p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)] focus:outline-none focus:border-[#81b64c] thin-scroll transition"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <label for="importSideSelect" class="text-[var(--muted-foreground)] font-semibold">Perspective:</label>
+              <select id="importSideSelect" class="px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--foreground)]">
+                <option value="auto">Auto (Smart)</option>
+                <option value="study">Study (Both Sides)</option>
+                <option value="w">White (You)</option>
+                <option value="b">Black (You)</option>
+              </select>
+              <label for="importDepthSelect" class="text-[var(--muted-foreground)] font-semibold ml-1">Depth:</label>
+              <select id="importDepthSelect" class="px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--foreground)]">
+                <option value="14">Fast (d14)</option>
+                <option value="16" selected>Balanced (d16)</option>
+                <option value="18">Deep (d18)</option>
+              </select>
+            </div>
+            <button id="btnRunPgnReview" type="button" class="px-4 py-1.5 rounded-md text-xs font-extrabold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer shadow-sm">
+              Analyze Game
+            </button>
+          </div>
+          <p id="perspectiveHint" class="text-[11px] text-[var(--muted-foreground)]"></p>
+          <div id="multiGamePicker" class="hidden flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[#81b64c]/45 text-xs">
+            <label for="multiGameSelect" class="font-bold text-[#81b64c] shrink-0">Multi-game PGN:</label>
+            <select id="multiGameSelect" class="flex-1 min-w-0 px-2 py-1 rounded bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)]"></select>
+          </div>
+          <p id="pgnErrorText" class="hidden text-xs text-[#f87171] font-semibold"></p>
+
+          <!-- Quick resume banner (only visible when the user has previously reviewed a game) -->
+          <div id="resumeLastWrap" class="hidden pt-2 border-t border-[var(--border)] flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[11px] font-semibold text-[var(--muted-foreground)]">Last Reviewed Game</div>
+              <div id="resumeLastLabel" class="text-xs font-bold text-[var(--foreground)] truncate"></div>
+            </div>
+            <button id="btnResumeLast" type="button" class="px-3 py-1 rounded-md text-xs font-bold bg-[var(--content)] border border-[var(--border)] hover:border-[#81b64c] hover:text-[#81b64c] transition cursor-pointer shrink-0">
+              Resume
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Chess.com Public API Lookup -->
+        <div id="tabPanel-chesscom" class="hidden space-y-3">
+          <div class="flex gap-2">
+            <input id="chessComUserInput" type="text" placeholder="Enter Chess.com username" class="flex-1 px-3 py-1.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] focus:outline-none focus:border-[#81b64c]" />
+            <button id="btnFetchChessCom" type="button" class="px-3.5 py-1.5 rounded-md text-xs font-extrabold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer">
+              Fetch Games
+            </button>
+          </div>
+          <p id="chessComStatus" class="text-xs text-[var(--muted-foreground)]">Fetches recent public games directly from Chess.com. No login required.</p>
+          <div id="chessComGamesList" class="space-y-1.5 max-h-[300px] overflow-y-auto thin-scroll"></div>
+        </div>
+
+        <!-- Tab 3: Lichess Public API Lookup -->
+        <div id="tabPanel-lichess" class="hidden space-y-3">
+          <div class="flex gap-2">
+            <input id="lichessUserInput" type="text" placeholder="Enter Lichess username" class="flex-1 px-3 py-1.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] focus:outline-none focus:border-[#81b64c]" />
+            <button id="btnFetchLichess" type="button" class="px-3.5 py-1.5 rounded-md text-xs font-extrabold bg-[#81b64c] text-[#141413] hover:brightness-110 transition cursor-pointer">
+              Fetch Games
+            </button>
+          </div>
+          <p id="lichessStatus" class="text-xs text-[var(--muted-foreground)]">Fetches recent public games directly from Lichess. No login required.</p>
+          <div id="lichessGamesList" class="space-y-1.5 max-h-[300px] overflow-y-auto thin-scroll"></div>
+        </div>
+
+        <!-- Tab 4: Saved Local History -->
+        <div id="tabPanel-recent" class="hidden space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-[var(--muted-foreground)]">Previously reviewed games saved on this device.</span>
+            <button id="btnClearHistory" type="button" class="px-2 py-0.5 rounded text-xs text-[#f87171] hover:bg-[#ca3431]/15 cursor-pointer">Clear All</button>
+          </div>
+          <div id="recentGamesList" class="space-y-1.5 max-h-[300px] overflow-y-auto thin-scroll"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3">
+    <div class="w-full max-w-md max-h-[90vh] flex flex-col rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
+        <h2 id="settingsModalTitle" class="text-sm font-extrabold text-[var(--foreground)]">Settings</h2>
+        <button id="btnCloseSettings" type="button" title="Close" class="p-1.5 rounded-md bg-[var(--content)] hover:bg-[var(--border)] cursor-pointer transition">
+          <svg viewBox="0 0 16 16" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto thin-scroll space-y-4 text-xs">
+        <!-- Appearance -->
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <div class="font-bold text-[var(--foreground)]">Appearance</div>
+            <div class="text-[11px] text-[var(--muted-foreground)]">Switch between dark and light board themes</div>
+          </div>
+          <button id="btnToggleTheme" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] font-semibold cursor-pointer shrink-0 transition">
+            <span>Light Mode</span>
+          </button>
+        </div>
+
+        <!-- Analysis Depth -->
+        <div class="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border)]">
+          <div>
+            <label for="setDefaultDepth" class="font-bold text-[var(--foreground)] block">Analysis Depth</label>
+            <div class="text-[11px] text-[var(--muted-foreground)]">Higher depth takes longer but spots deeper tactics</div>
+          </div>
+          <select id="setDefaultDepth" class="px-2.5 py-1.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] font-semibold shrink-0">
+            <option value="14">Fast (d14)</option>
+            <option value="16">Balanced (d16)</option>
+            <option value="18">Deep (d18)</option>
+          </select>
+        </div>
+
+        <!-- Coach Voice Preferences -->
+        <div class="space-y-3 pt-3 border-t border-[var(--border)]">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <label for="setVoiceSpeed" class="font-bold text-[var(--foreground)] block">Coach Voice Speed</label>
+              <div class="text-[11px] text-[var(--muted-foreground)]">Playback pace for spoken commentary</div>
+            </div>
+            <select id="setVoiceSpeed" class="px-2.5 py-1.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] font-mono font-semibold shrink-0">
+              <option value="0.85">0.85×</option>
+              <option value="1">1.00× (Default)</option>
+              <option value="1.1">1.10×</option>
+              <option value="1.2">1.20×</option>
+              <option value="1.3">1.30×</option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="setVoiceVolume" class="font-bold text-[var(--foreground)]">Coach Voice Volume</label>
+              <span id="setVoiceVolumeVal" class="font-mono font-bold tabular-nums text-[#81b64c]">75%</span>
+            </div>
+            <input id="setVoiceVolume" type="range" min="25" max="100" step="5" value="75" class="w-full accent-[#81b64c] cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Board Display Preferences -->
+        <div class="space-y-2 pt-3 border-t border-[var(--border)]">
+          <div class="font-bold text-[var(--foreground)]">Board & Audio</div>
+          <label class="flex items-center justify-between gap-2 cursor-pointer">
+            <span class="text-[var(--muted-foreground)]">Show best-move arrow on suboptimal moves</span>
+            <input id="setShowBestArrow" type="checkbox" checked class="w-4 h-4 accent-[#81b64c] cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between gap-2 cursor-pointer">
+            <span class="text-[var(--muted-foreground)]">Highlight hanging pieces & threats</span>
+            <input id="setShowThreats" type="checkbox" class="w-4 h-4 accent-[#81b64c] cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between gap-2 cursor-pointer">
+            <span class="text-[var(--muted-foreground)]">Board move & capture sound effects</span>
+            <input id="setSoundOn" type="checkbox" checked class="w-4 h-4 accent-[#81b64c] cursor-pointer" />
+          </label>
+        </div>
+
+        <!-- Coach Portrait -->
+        <div class="space-y-1.5 pt-3 border-t border-[var(--border)]">
+          <div class="flex items-center justify-between gap-2">
+            <label class="font-bold text-[var(--foreground)]">Coach Portrait</label>
+            <button id="btnResetAvatar" type="button" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[11px] font-semibold cursor-pointer transition">Reset Default</button>
+          </div>
+          <input id="setAvatarFile" type="file" accept="image/*" class="text-[11px] text-[var(--muted-foreground)] w-full file:mr-2 file:px-2.5 file:py-1 file:rounded file:border file:border-[var(--border)] file:bg-[var(--content)] file:text-[var(--foreground)] file:text-[11px] file:font-semibold file:cursor-pointer" />
+        </div>
+
+        <!-- Saved Reviews -->
+        <div class="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)]">
+          <div>
+            <div class="font-bold text-[var(--foreground)]">Saved Reviews</div>
+            <div id="settingsHistoryCount" class="text-[11px] text-[var(--muted-foreground)]">0 saved games on this device</div>
+          </div>
+          <button id="btnClearHistorySettings" type="button" class="px-2.5 py-1 rounded-md text-xs font-semibold text-[#f87171] bg-[#ca3431]/10 border border-[#ca3431]/30 hover:bg-[#ca3431]/20 transition cursor-pointer shrink-0">
+            Clear Saved
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 px-4 py-2.5 border-t border-[var(--border)] bg-[var(--content)]/40">
+        <button id="btnSaveSettings" type="button" class="px-4 py-1.5 rounded-md text-xs font-extrabold bg-[#81b64c] text-[#141413] hover:brightness-110 cursor-pointer transition">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE STOCKFISH 19 ANALYSIS OVERLAY -->
+  <div id="analyzeOverlay" role="dialog" aria-modal="true" aria-labelledby="analyzeModalTitle" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-2xl p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-[#81b64c] animate-pulse"></span>
+          <span id="analyzeModalTitle" class="text-sm font-extrabold text-[var(--foreground)]">Stockfish 19 Analyzing...</span>
+        </div>
+        <span id="analyzePct" class="text-xs font-mono font-bold tabular-nums text-[#81b64c]">0%</span>
+      </div>
+      <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden border border-[var(--border)]">
+        <div id="analyzeBar" class="h-full bg-[#81b64c] transition-all duration-150" style="width: 2%;"></div>
+      </div>
+      <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+        <span id="analyzeLabel" class="truncate">Booting WebAssembly engine...</span>
+        <span id="analyzeEvalPreview" class="font-mono font-bold text-[var(--foreground)] ml-2 shrink-0"></span>
+      </div>
+      <div class="flex justify-end pt-1">
+        <button id="btnCancelAnalysis" type="button" class="px-3 py-1 rounded-md text-xs font-semibold bg-[var(--content)] border border-[var(--border)] hover:border-[#ca3431] hover:text-[#f87171] cursor-pointer transition">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
