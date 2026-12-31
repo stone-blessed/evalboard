@@ -52,6 +52,8 @@ html, body {
 .sq-user-hl { box-shadow: inset 0 0 0 999px rgba(245, 158, 11, 0.42); }
 .sq-hint-from { box-shadow: inset 0 0 0 3.5px rgba(129, 182, 76, 0.95); }
 .sq-wrong-flash { box-shadow: inset 0 0 0 999px rgba(220, 53, 50, 0.46); }
+.sq-motif-origin { box-shadow: inset 0 0 0 3.5px rgba(45, 212, 191, 0.96), inset 0 0 0 999px rgba(45, 212, 191, 0.22); }
+.sq-motif-target { box-shadow: inset 0 0 0 3.5px rgba(59, 130, 246, 0.96), inset 0 0 0 999px rgba(59, 130, 246, 0.20); }
 .sq-legal-dot::after {
   content: '';
   position: absolute;
@@ -572,6 +574,146 @@ html.light .board-frame {
 }
 .king-glint {
   animation: kingStarGlint 740ms ease-out both;
+}
+
+/* ---------- Polished Coach Speech Bubble, Interactive Tokens & Speaking Halo ---------- */
+.coach-bubble {
+  background: var(--content);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.18);
+  transition: border-color 180ms ease;
+}
+html.light .coach-bubble {
+  background: #f7f6f3;
+  border-color: #d7d4cc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.coach-bubble::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  left: 34px;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: var(--content);
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+html.light .coach-bubble::before {
+  background: #f7f6f3;
+  border-left-color: #d7d4cc;
+  border-top-color: #d7d4cc;
+}
+#coachCardWrap.coach-compact .coach-bubble::before {
+  left: 22px;
+}
+
+/* Adaptive Dark/Light Motif Pills */
+.motif-pill-good   { border-color: rgba(45, 212, 191, 0.50); background: rgba(27, 172, 166, 0.15); color: #2dd4bf; }
+.motif-pill-warn   { border-color: rgba(245, 153, 51, 0.50); background: rgba(232, 135, 33, 0.15); color: #f59933; }
+.motif-pill-danger { border-color: rgba(255, 110, 102, 0.55); background: rgba(202, 52, 49, 0.18); color: #ff8780; }
+.motif-pill-info   { border-color: rgba(96, 165, 250, 0.45); background: rgba(59, 130, 246, 0.15); color: #7cc4fa; }
+html.light .motif-pill-good   { border-color: rgba(15, 118, 110, 0.35); background: rgba(15, 118, 110, 0.10); color: #0f766e; }
+html.light .motif-pill-warn   { border-color: rgba(180, 83, 9, 0.35); background: rgba(217, 119, 6, 0.10); color: #b45309; }
+html.light .motif-pill-danger { border-color: rgba(185, 28, 28, 0.35); background: rgba(220, 38, 38, 0.10); color: #b91c1c; }
+html.light .motif-pill-info   { border-color: rgba(29, 78, 216, 0.32); background: rgba(37, 99, 235, 0.10); color: #1d4ed8; }
+
+.coach-tok {
+  display: inline;
+  padding: 0 3px;
+  margin: 0 0.5px;
+  border-radius: 4px;
+  font-weight: 700;
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.14);
+  border-bottom: 1.5px solid rgba(96, 165, 250, 0.65);
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+.coach-tok:hover,
+.coach-tok.coach-tok-active {
+  color: #ffffff;
+  background: rgba(59, 130, 246, 0.82);
+  border-bottom-color: #93c5fd;
+}
+.coach-tok-best {
+  color: #96d158;
+  background: rgba(129, 182, 76, 0.15);
+  border-bottom-color: rgba(129, 182, 76, 0.72);
+}
+.coach-tok-best:hover,
+.coach-tok-best.coach-tok-active {
+  color: #111;
+  background: #81b64c;
+  border-bottom-color: #81b64c;
+}
+.coach-tok-refute {
+  color: #ff8780;
+  background: rgba(202, 52, 49, 0.16);
+  border-bottom-color: rgba(255, 110, 102, 0.72);
+}
+.coach-tok-refute:hover,
+.coach-tok-refute.coach-tok-active {
+  color: #ffffff;
+  background: #ca3431;
+  border-bottom-color: #ca3431;
+}
+html.light .coach-tok {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.10);
+  border-bottom-color: rgba(37, 99, 235, 0.55);
+}
+html.light .coach-tok:hover,
+html.light .coach-tok.coach-tok-active {
+  color: #ffffff;
+  background: #2563eb;
+}
+html.light .coach-tok-best {
+  color: #3d6d18;
+  background: rgba(82, 136, 36, 0.12);
+  border-bottom-color: rgba(82, 136, 36, 0.65);
+}
+html.light .coach-tok-best:hover,
+html.light .coach-tok-best.coach-tok-active {
+  color: #ffffff;
+  background: #528824;
+}
+html.light .coach-tok-refute {
+  color: #b91c1c;
+  background: rgba(202, 52, 49, 0.10);
+  border-bottom-color: rgba(185, 28, 28, 0.55);
+}
+html.light .coach-tok-refute:hover,
+html.light .coach-tok-refute.coach-tok-active {
+  color: #ffffff;
+  background: #b91c1c;
+}
+
+@keyframes speakingHaloPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(129, 182, 76, 0.55), 0 0 12px rgba(129, 182, 76, 0.35); }
+  50% { box-shadow: 0 0 0 4px rgba(129, 182, 76, 0.18), 0 0 18px rgba(129, 182, 76, 0.55); }
+}
+.coach-speaking-ring {
+  animation: speakingHaloPulse 1.3s ease-in-out infinite;
+}
+
+/* Segmented precision bar for Insights */
+.phase-bar-track {
+  height: 7px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  position: relative;
+}
+html.light .phase-bar-track {
+  background: rgba(0, 0, 0, 0.09);
+}
+.phase-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

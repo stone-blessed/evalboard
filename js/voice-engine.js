@@ -1,17 +1,32 @@
 // Coach voice engine with Web Audio mastering chain and 60fps lip-sync analyser.
-// Uses on-device Supertonic 3 neural TTS (M5) in a background Web Worker,
-// RMS normalized (0.24) with 140ms lead / 150ms tail padding,
-// lowshelf warmth -> GainNode(1.68) -> DynamicsCompressor -> AnalyserNode,
-// with automatic browser SpeechSynthesis fallback if needed.
+// Supports on-device Kokoro-82M (StyleTTS 2 neural voices: Fenrir, Michael, George, Lewis)
+// and classic Supertonic 3 (M5) in dedicated Web Workers, RMS normalized (0.24) with
+// clean broadcast EQ + limiter + AnalyserNode, and automatic browser SpeechSynthesis fallback.
 
 const COACH_MASTER_GAIN = 1.68; // +4.5 dB presence lift at 75% default volume
-const BASE_VOICE_RATE = 1.07;   // Natural baseline cadence shown as 1.00x in UI
-const VOICE_PITCH_RATIO = 1.007; // 10% deeper than 1.015x: natural smooth baritone sweet spot
-const SYNTH_SPEED_COMP = Number((BASE_VOICE_RATE / VOICE_PITCH_RATIO).toFixed(3)); // Neural duration speed preserving exact 1.07x cadence
-const LEAD_SILENCE_SEC = 0.14;  // 140ms leading silence to prevent onset clipping
-const TAIL_SILENCE_SEC = 0.15;  // 150ms trailing silence
+const BASE_VOICE_RATE = 1.07;   // Natural baseline cadence for Supertonic M5 shown as 1.00x in UI
+const VOICE_PITCH_RATIO = 1.007; // Supertonic M5 baritone tuning
+const SYNTH_SPEED_COMP = Number((BASE_VOICE_RATE / VOICE_PITCH_RATIO).toFixed(3));
+const KOKORO_BASE_SPEED = 1.03; // Crisp, unhurried GM cadence for Kokoro-82M
+const LEAD_SILENCE_SEC = 0.08;  // 80ms leading silence prevents onset clipping while staying snappy
+const TAIL_SILENCE_SEC = 0.10;  // 100ms trailing silence for clean sentence joins
 const TARGET_RMS = 0.24;        // Target RMS loudness for speech normalization
-const MAX_CACHE_ENTRIES = 72;   // Bounded LRU cache (~80-110MB max instead of unbounded 300MB+)
+const MAX_CACHE_ENTRIES = 96;   // Bounded LRU cache (sentence chunks are compact)
+const SYNTH_TIMEOUT_MS = 14000; // Guard against stalled worker synthesis
+
+export const COACH_VOICE_PRESETS = [
+  { id: 'kokoro:am_fenrir',  engine: 'kokoro',     voice: 'am_fenrir',  label: 'Fenrir · Deep Natural (Studio)' },
+  { id: 'kokoro:am_michael', engine: 'kokoro',     voice: 'am_michael', label: 'Michael · Crisp American (Studio)' },
+  { id: 'kokoro:bm_george',  engine: 'kokoro',     voice: 'bm_george',  label: 'George · British GM (Studio)' },
+  { id: 'kokoro:bm_lewis',   engine: 'kokoro',     voice: 'bm_lewis',   label: 'Lewis · Smooth British (Studio)' },
+  { id: 'supertonic:M5',     engine: 'supertonic', voice: 'M5',         label: 'Classic Baritone (Supertonic M5)' }
+];
+
+export const DEFAULT_VOICE_PRESET = 'kokoro:am_fenrir';
+
+function resolveVoicePreset(id) {
+  return COACH_VOICE_PRESETS.find(v => v.id === id) || COACH_VOICE_PRESETS[0];
+}
 
 export class CoachVoiceEngine {
   constructor({ onSpeakingChange, onMouthLevel, onStatus }) {
@@ -20,9 +35,11 @@ export class CoachVoiceEngine {
     this.onStatus = onStatus || (() => {});
 
     this.enabled = true;
-    this.speed = 1.0;   // User-facing multiplier (1.00x UI = 1.07x actual playback)
+    this.speed = 1.0;   // User-facing multiplier (1.00x UI)
     this.volume = 0.75; // 0.0 to 1.0 (0.75 maps to mastered COACH_MASTER_GAIN)
-    this.voiceId = 'M5';
+    this.voicePresetId = DEFAULT_VOICE_PRESET;
+    this.voiceId = 'am_fenrir';
+    this.activeEngine = 'kokoro'; // 'kokoro' | 'supertonic'
 
     this.audioCtx = null;
     this.busInput = null;
@@ -31,11 +48,11 @@ export class CoachVoiceEngine {
     this.ampBuf = null;
     this.activeSource = null;
 
-    // Dedicated Supertonic Web Worker
-    this.stWorker = null;
-    this.stState = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
-    this.stPending = new Map();
-    this.stReqSeq = 0;
+    // Dedicated Neural TTS Web Workers (lazy-loaded on demand)
+    this.workers = { kokoro: null, supertonic: null };
+    this.workerStates = { kokoro: 'idle', supertonic: 'idle' };
+    this.workerPending = { kokoro: new Map(), supertonic: new Map() };
+    this.workerReqSeq = 0;
 
     // Decoded AudioBuffer RAM cache & in-flight synthesis deduplication
     this.bufferCache = new Map();
@@ -70,59 +87,81 @@ export class CoachVoiceEngine {
     window.speechSynthesis.onvoiceschanged = pickBest;
   }
 
-  ensureSupertonicWorker() {
-    if (this.stWorker) return this.stWorker;
-    this.stState = 'loading';
-    this.onStatus({ state: 'loading', pct: 0, message: 'Loading coach voice...' });
+  ensureWorker(engine = this.activeEngine) {
+    if (this.workers[engine]) return this.workers[engine];
+    this.workerStates[engine] = 'loading';
+    if (engine === this.activeEngine) {
+      this.onStatus({ state: 'loading', pct: 0, message: 'Loading coach voice...' });
+    }
 
-    const worker = new Worker('./js/supertonic-worker.js', { type: 'module' });
+    const scriptPath = engine === 'kokoro' ? './js/kokoro-worker.js' : './js/supertonic-worker.js';
+    const worker = new Worker(scriptPath, { type: 'module' });
+    const pendingMap = this.workerPending[engine];
+
     worker.onmessage = (ev) => {
       const msg = ev.data || {};
       if (msg.type === 'status') {
-        this.stState = msg.state;
-        this.onStatus(msg);
+        this.workerStates[engine] = msg.state;
+        if (engine === this.activeEngine) this.onStatus(msg);
       } else if (msg.type === 'audio') {
-        const req = this.stPending.get(msg.id);
+        const req = pendingMap.get(msg.id);
         if (req) {
-          this.stPending.delete(msg.id);
+          pendingMap.delete(msg.id);
           req.resolve({ samples: msg.samples, sampleRate: msg.sampleRate });
         }
       } else if (msg.type === 'cancelled') {
-        const req = this.stPending.get(msg.id);
+        const req = pendingMap.get(msg.id);
         if (req) {
-          this.stPending.delete(msg.id);
+          pendingMap.delete(msg.id);
           req.reject(new Error('__CANCELLED__'));
         }
       } else if (msg.type === 'error') {
-        const req = this.stPending.get(msg.id);
+        const req = pendingMap.get(msg.id);
         if (req) {
-          this.stPending.delete(msg.id);
+          pendingMap.delete(msg.id);
           req.reject(new Error(msg.message || 'Voice synthesis error'));
         }
       }
     };
     worker.onerror = (err) => {
-      this.stState = 'error';
-      this.onStatus({ state: 'error', message: err.message || 'Voice worker failed' });
-      for (const req of this.stPending.values()) req.reject(new Error('Worker crashed'));
-      this.stPending.clear();
+      this.workerStates[engine] = 'error';
+      if (engine === this.activeEngine) {
+        this.onStatus({ state: 'error', message: err.message || 'Voice worker failed' });
+      }
+      for (const req of pendingMap.values()) req.reject(new Error('Worker crashed'));
+      pendingMap.clear();
     };
     worker.postMessage({ type: 'init' });
-    this.stWorker = worker;
+    this.workers[engine] = worker;
     return worker;
   }
 
+  setVoicePreset(presetId) {
+    const preset = resolveVoicePreset(presetId);
+    this.voicePresetId = preset.id;
+    this.activeEngine = preset.engine;
+    this.voiceId = preset.voice;
+    if (this.enabled) {
+      const st = this.workerStates[this.activeEngine];
+      if (st === 'ready') this.onStatus({ state: 'ready', pct: 100 });
+      else this.prewarm();
+    }
+  }
+
   getEffectiveRate() {
-    return this.speed * BASE_VOICE_RATE;
+    return this.speed * (this.activeEngine === 'kokoro' ? KOKORO_BASE_SPEED : BASE_VOICE_RATE);
   }
 
-  // Keep Web Audio playbackRate locked to VOICE_PITCH_RATIO so changing speed never pitch-shifts the voice
-  getPlaybackRate() {
-    return VOICE_PITCH_RATIO;
+  // Keep Web Audio playbackRate clean (1.0 for Kokoro, 1.007 for Supertonic M5) so speed never pitch-shifts
+  getPlaybackRate(engine = this.activeEngine) {
+    return engine === 'kokoro' ? 1.0 : VOICE_PITCH_RATIO;
   }
 
-  // Pass user speed into neural duration synthesis (clamped to Supertonic's natural cadence range)
-  getSynthSpeed() {
+  // Pass user speed into neural duration synthesis
+  getSynthSpeed(engine = this.activeEngine) {
+    if (engine === 'kokoro') {
+      return Number(Math.max(0.78, Math.min(1.42, this.speed * KOKORO_BASE_SPEED)).toFixed(3));
+    }
     return Number(Math.max(0.78, Math.min(1.48, this.speed * SYNTH_SPEED_COMP)).toFixed(3));
   }
 
@@ -138,7 +177,28 @@ export class CoachVoiceEngine {
   }
 
   prewarm() {
-    try { this.ensureSupertonicWorker(); } catch (e) {}
+    try { this.ensureWorker(this.activeEngine); } catch (e) {}
+  }
+
+  // Must be called synchronously inside user click/keydown gestures so Chrome/Safari never deadlock AudioContext!
+  unlockAudio() {
+    try {
+      const ctx = this.ensureAudioBus();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  async ensureAudioResumed(ctx) {
+    if (!ctx || ctx.state === 'running') return true;
+    try {
+      await Promise.race([
+        ctx.resume(),
+        new Promise((resolve) => setTimeout(resolve, 350))
+      ]);
+    } catch (e) {}
+    return ctx.state === 'running';
   }
 
   ensureAudioBus() {
@@ -236,28 +296,69 @@ export class CoachVoiceEngine {
     this.bufferCache.set(key, buf);
   }
 
-  makeCacheKey(cleanText, synthSpeed = this.getSynthSpeed()) {
-    return `st:${this.voiceId}:${synthSpeed}:${cleanText}`;
+  makeCacheKey(cleanText, synthSpeed = this.getSynthSpeed(), engine = this.activeEngine, voice = this.voiceId) {
+    return `${engine}:${voice}:${synthSpeed}:${cleanText}`;
   }
 
-  async synthesizeSupertonicBuffer(text, priority = 'high') {
-    const clean = String(text || '').trim();
-    const synthSpeed = this.getSynthSpeed();
-    const cacheKey = this.makeCacheKey(clean, synthSpeed);
+  cleanTextForSpeech(raw) {
+    return String(raw || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\u2014|\u2013/g, ', ')
+      .replace(/\.{2,}/g, ', ')
+      .replace(/\?!/g, '?')
+      .replace(/!{2,}/g, '!')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  splitIntoSentences(clean) {
+    if (!clean) return [];
+    // Split multi-sentence commentary into crisp chunks so Sentence 1 plays immediately while Sentence 2 synthesizes!
+    const rawParts = clean.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+    if (rawParts.length <= 1) return [clean];
+    const merged = [];
+    for (const part of rawParts) {
+      if (merged.length && merged[merged.length - 1].length < 22) {
+        merged[merged.length - 1] += ' ' + part;
+      } else {
+        merged.push(part);
+      }
+    }
+    return merged;
+  }
+
+  async synthesizeNeuralBuffer(text, priority = 'high', engine = this.activeEngine, voice = this.voiceId, reqSeq = this.playSeq) {
+    const clean = this.cleanTextForSpeech(text);
+    const synthSpeed = this.getSynthSpeed(engine);
+    const cacheKey = this.makeCacheKey(clean, synthSpeed, engine, voice);
     const cached = this.getCache(cacheKey);
     if (cached) return cached;
-    if (this.inflightSynth.has(cacheKey)) return this.inflightSynth.get(cacheKey);
+    if (this.inflightSynth.has(cacheKey)) {
+      const existing = this.inflightSynth.get(cacheKey);
+      // Only share an in-flight promise if it belongs to the same active playSeq (never latch onto a soon-to-be-cancelled prior move!)
+      if (priority === 'low' || (existing.priority === 'high' && existing.reqSeq === reqSeq)) return existing.promise;
+    }
 
-    const worker = this.ensureSupertonicWorker();
-    const id = ++this.stReqSeq;
+    const worker = this.ensureWorker(engine);
+    const pendingMap = this.workerPending[engine];
+    const id = ++this.workerReqSeq;
 
     const promise = new Promise((resolve, reject) => {
-      this.stPending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (pendingMap.has(id)) {
+          pendingMap.delete(id);
+          reject(new Error('Voice synthesis timed out'));
+        }
+      }, SYNTH_TIMEOUT_MS);
+      pendingMap.set(id, {
+        resolve: (val) => { clearTimeout(timer); resolve(val); },
+        reject: (err) => { clearTimeout(timer); reject(err); }
+      });
       worker.postMessage({
         type: 'synth',
         id,
         text: clean,
-        voice: this.voiceId,
+        voice,
         speed: synthSpeed,
         steps: 10,
         silenceDuration: 0.22,
@@ -266,27 +367,32 @@ export class CoachVoiceEngine {
     }).then(({ samples, sampleRate }) => {
       const buf = this.buildMasteredAudioBuffer(samples, sampleRate);
       this.putCache(cacheKey, buf);
-      this.inflightSynth.delete(cacheKey);
+      if (this.inflightSynth.get(cacheKey)?.promise === promise) this.inflightSynth.delete(cacheKey);
       return buf;
     }).catch((err) => {
-      this.inflightSynth.delete(cacheKey);
+      if (this.inflightSynth.get(cacheKey)?.promise === promise) this.inflightSynth.delete(cacheKey);
       throw err;
     });
 
-    this.inflightSynth.set(cacheKey, promise);
+    this.inflightSynth.set(cacheKey, { promise, priority, reqSeq });
     return promise;
   }
 
-  // Silently pre-synthesize upcoming lines in RAM so pressing Next/Prev plays instantaneously!
+  // Gently pre-synthesize the next line's first sentence in RAM only when idle & worker is ready
   prefetchLines(lines = []) {
-    if (!this.enabled || this.stState !== 'ready') return;
-    const synthSpeed = this.getSynthSpeed();
+    if (!this.enabled || this.workerStates[this.activeEngine] !== 'ready') return;
+    const engine = this.activeEngine;
+    const voice = this.voiceId;
+    const synthSpeed = this.getSynthSpeed(engine);
     for (const raw of lines) {
-      const clean = String(raw || '').trim();
+      const clean = this.cleanTextForSpeech(raw);
       if (!clean) continue;
-      const cacheKey = this.makeCacheKey(clean, synthSpeed);
-      if (this.bufferCache.has(cacheKey) || this.inflightSynth.has(cacheKey)) continue;
-      this.synthesizeSupertonicBuffer(clean, 'low').catch(() => {});
+      const chunks = this.splitIntoSentences(clean);
+      for (const ch of chunks) {
+        const cacheKey = this.makeCacheKey(ch, synthSpeed, engine, voice);
+        if (this.bufferCache.has(cacheKey) || this.inflightSynth.has(cacheKey)) continue;
+        this.synthesizeNeuralBuffer(ch, 'low', engine, voice).catch(() => {});
+      }
     }
   }
 
@@ -343,25 +449,27 @@ export class CoachVoiceEngine {
     }
   }
 
-  playAudioBuffer(buffer, mySeq, onDone) {
-    const ctx = this.ensureAudioBus();
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.value = this.getPlaybackRate();
-    src.connect(this.busInput);
-    this.activeSource = src;
-    this.setSpeaking(true, true);
+  playAudioBufferAsync(buffer, mySeq, engine = this.activeEngine, keepSpeakingAfter = false) {
+    return new Promise((resolve) => {
+      if (mySeq !== this.playSeq) { resolve(false); return; }
+      const ctx = this.ensureAudioBus();
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = this.getPlaybackRate(engine);
+      src.connect(this.busInput);
+      this.activeSource = src;
+      if (!this.speaking) this.setSpeaking(true, true);
 
-    src.onended = () => {
-      try { src.disconnect(); } catch (e) {}
-      if (mySeq === this.playSeq) {
-        this.activeSource = null;
-        this.setSpeaking(false);
-      }
-      if (onDone) onDone();
-    };
-    // Schedule 15ms ahead on the Web Audio clock for clean attack timing
-    src.start(ctx.currentTime + 0.015);
+      src.onended = () => {
+        try { src.disconnect(); } catch (e) {}
+        if (mySeq === this.playSeq) {
+          this.activeSource = null;
+          if (!keepSpeakingAfter) this.setSpeaking(false);
+        }
+        resolve(mySeq === this.playSeq);
+      };
+      src.start(ctx.currentTime + 0.012);
+    });
   }
 
   speakBrowser(text, emotionKey, mySeq, onDone) {
@@ -391,41 +499,84 @@ export class CoachVoiceEngine {
 
   speak(text, { delayMs = 0, emotionKey = 'calm', onDone = null } = {}) {
     this.stop();
-    if (!this.enabled || !text || !text.trim()) {
+    const clean = this.cleanTextForSpeech(text);
+    if (!this.enabled || !clean) {
       if (onDone) onDone();
       return;
     }
+    // Unlock AudioContext synchronously inside the user's click/key gesture!
+    this.unlockAudio();
     const mySeq = ++this.playSeq;
 
-    // If already cached in RAM, decode/play immediately; otherwise start synthesis cleanly after tiny delay
-    const cacheKey = this.makeCacheKey(text.trim());
-    const cachedBuf = this.getCache(cacheKey);
-    const isCached = !!cachedBuf;
-    let bufPromise = isCached ? Promise.resolve(cachedBuf) : null;
+    const engine = this.activeEngine;
+    const voice = this.voiceId;
+    const synthSpeed = this.getSynthSpeed(engine);
+    const sentences = this.splitIntoSentences(clean);
+    const firstKey = this.makeCacheKey(sentences[0], synthSpeed, engine, voice);
+    const firstCached = this.getCache(firstKey);
 
     const launch = async () => {
       if (mySeq !== this.playSeq) return;
-      if (!bufPromise) {
-        bufPromise = this.synthesizeSupertonicBuffer(text, 'high');
+
+      // If neural model is still downloading its first-time weights, inform user cleanly & don't hang silently
+      if (this.workerStates[engine] === 'loading') {
+        this.onStatus({ state: 'loading', pct: -1, message: 'Loading voice...' });
       }
-      if (bufPromise) {
-        try {
-          const ctx = this.ensureAudioBus();
-          if (ctx.state === 'suspended') await ctx.resume();
-          const buf = await bufPromise;
+
+      try {
+        const ctx = this.ensureAudioBus();
+        await this.ensureAudioResumed(ctx);
+        if (mySeq !== this.playSeq) return;
+
+        // Sentence-by-sentence streaming: synthesize & play Sentence 1 immediately while pipelining Sentence 2!
+        let nextPromise = firstCached
+          ? Promise.resolve(firstCached)
+          : this.synthesizeNeuralBuffer(sentences[0], 'high', engine, voice, mySeq);
+
+        for (let i = 0; i < sentences.length; i++) {
           if (mySeq !== this.playSeq) return;
-          this.playAudioBuffer(buf, mySeq, onDone);
-          return;
-        } catch (err) {
-          if (err && err.message === '__CANCELLED__') return;
+          let buf;
+          try {
+            buf = await nextPromise;
+          } catch (chunkErr) {
+            // If an earlier shared worker job got cancelled while THIS playSeq is still current, re-run cleanly once
+            if (chunkErr && chunkErr.message === '__CANCELLED__' && mySeq === this.playSeq) {
+              buf = await this.synthesizeNeuralBuffer(sentences[i], 'high', engine, voice, mySeq);
+            } else {
+              throw chunkErr;
+            }
+          }
           if (mySeq !== this.playSeq) return;
-          this.onStatus({ state: 'error', message: 'Using browser voice fallback' });
+
+          // Kick off next sentence synthesis BEFORE playing current sentence so they overlap in parallel!
+          const hasMore = i + 1 < sentences.length;
+          if (hasMore) {
+            const nextKey = this.makeCacheKey(sentences[i + 1], synthSpeed, engine, voice);
+            const nextCached = this.getCache(nextKey);
+            nextPromise = nextCached
+              ? Promise.resolve(nextCached)
+              : this.synthesizeNeuralBuffer(sentences[i + 1], 'high', engine, voice, mySeq);
+          }
+
+          const ok = await this.playAudioBufferAsync(buf, mySeq, engine, hasMore);
+          if (!ok) return;
         }
+
+        if (mySeq === this.playSeq) {
+          this.setSpeaking(false);
+          if (onDone) onDone();
+        }
+        return;
+      } catch (err) {
+        if (err && err.message === '__CANCELLED__') return;
+        if (mySeq !== this.playSeq) return;
+        this.setSpeaking(false);
       }
-      if (mySeq === this.playSeq) this.speakBrowser(text, emotionKey, mySeq, onDone);
+
+      if (mySeq === this.playSeq) this.speakBrowser(clean, emotionKey, mySeq, onDone);
     };
 
-    const waitMs = delayMs > 0 ? delayMs : (isCached ? 0 : 45);
+    const waitMs = delayMs > 0 ? delayMs : (firstCached ? 0 : 25);
     if (waitMs > 0) this.speakDelayTimer = setTimeout(launch, waitMs);
     else launch();
   }

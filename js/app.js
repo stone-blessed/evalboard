@@ -21,6 +21,8 @@ import {
 } from './coach-engine.js';
 import {
   CoachVoiceEngine,
+  COACH_VOICE_PRESETS,
+  DEFAULT_VOICE_PRESET,
   prewarmBoardSfx,
   playBoardSfx,
   playGameOverSfx
@@ -60,23 +62,28 @@ function loadSettings() {
     const parsed = raw ? JSON.parse(raw) : {};
     const spd = Number(parsed.voiceSpeed);
     const vol = Number(parsed.voiceVolume);
+    const validVoice = COACH_VOICE_PRESETS.some(v => v.id === parsed.voicePreset) ? parsed.voicePreset : DEFAULT_VOICE_PRESET;
     return {
       theme: parsed.theme === 'light' ? 'light' : 'dark',
       depth: [14, 16, 18].includes(Number(parsed.depth)) ? Number(parsed.depth) : 16,
+      voicePreset: validVoice,
       voiceSpeed: VOICE_SPEEDS.includes(spd) ? spd : 1.0,
       voiceVolume: Number.isFinite(vol) ? Math.max(25, Math.min(100, vol)) : 75,
       showBestArrow: parsed.showBestArrow !== undefined ? !!parsed.showBestArrow : true,
       showThreats: parsed.showThreats !== undefined ? !!parsed.showThreats : false,
+      thinkFirst: parsed.thinkFirst !== undefined ? !!parsed.thinkFirst : false,
       soundOn: parsed.soundOn !== undefined ? !!parsed.soundOn : true
     };
   } catch (e) {
     return {
       theme: 'dark',
       depth: 16,
+      voicePreset: DEFAULT_VOICE_PRESET,
       voiceSpeed: 1.0,
       voiceVolume: 75,
       showBestArrow: true,
       showThreats: false,
+      thinkFirst: false,
       soundOn: true
     };
   }
@@ -150,9 +157,11 @@ let currentPly = 0;
 let flipped = false;
 let showBestArrow = settings.showBestArrow;
 let showThreats = settings.showThreats;
+let thinkFirst = settings.thinkFirst;
 let soundOn = settings.soundOn;
 let voiceSpeed = settings.voiceSpeed;
 let moveFilter = 'all';
+let leftTab = 'summary';
 let graphMode = 'eval';
 let chartOpen = false;
 let isAutoPlaying = false;
@@ -161,9 +170,11 @@ let pvPreview = null;
 let pvAutoRunning = false;
 let pvAutoTimer = null;
 let hoverPvIdx = null;
+let activeMotifOverlay = null;
 let retryState = null;
 let retrySnapTimer = null;
 let classCycleIdx = {};
+let bucketCycleIdx = {};
 let lastKingEndAnimatedPly = -1;
 let userHighlights = new Set();
 let userArrows = [];
@@ -189,7 +200,12 @@ let prefetchTimer = null;
 // ---------- Avatar & Voice Controllers ----------
 const avatarCtrl = new CoachAvatarController();
 const voiceEngine = new CoachVoiceEngine({
-  onSpeakingChange: (active) => avatarCtrl.setSpeaking(active),
+  onSpeakingChange: (active) => {
+    avatarCtrl.setSpeaking(active);
+    document.getElementById('coachAvatarRing')?.classList.toggle('coach-speaking-ring', !!active);
+    const testBtn = document.getElementById('btnTestVoice');
+    if (testBtn) testBtn.textContent = active ? 'Speaking...' : 'Test Voice';
+  },
   onMouthLevel: (lvl) => avatarCtrl.updateMouthLevel(lvl),
   onStatus: (st) => {
     const info = typeof st === 'string' ? { state: 'info', message: st } : (st || {});
@@ -197,7 +213,8 @@ const voiceEngine = new CoachVoiceEngine({
     if (pill) {
       if (info.state === 'loading') {
         pill.classList.remove('hidden');
-        pill.textContent = info.pct > 0 ? `Voice ${info.pct}%` : 'Loading Voice...';
+        if (info.pct > 0) pill.textContent = `Voice ${info.pct}%`;
+        else if (!pill.textContent || !pill.textContent.includes('%')) pill.textContent = 'Loading Voice...';
       } else if (info.state === 'ready') {
         pill.classList.add('hidden');
         prefetchNearbyVoiceLines();
@@ -210,26 +227,23 @@ const voiceEngine = new CoachVoiceEngine({
 
 function prefetchNearbyVoiceLines() {
   if (prefetchTimer) clearTimeout(prefetchTimer);
-  // Debounce prefetch by 350ms so rapid arrow-key scrubbing never spams the TTS worker!
+  // Wait 950ms idle before prefetching ONLY the immediate next line so rapid clicking never blocks the worker!
   prefetchTimer = setTimeout(() => {
     prefetchTimer = null;
     if (!REVIEW_DATA || !voiceEngine.enabled) return;
     const lines = [];
     if (pvPreview) {
       const move = getActiveMove();
-      if (move) {
-        for (let s = pvPreview.stepIndex + 1; s <= Math.min(pvPreview.movesUci.length - 1, pvPreview.stepIndex + 2); s++) {
-          lines.push(buildPvStepText(move, s, USER_COLOR));
-        }
+      if (move && pvPreview.stepIndex + 1 < pvPreview.movesUci.length) {
+        lines.push(buildPvStepText(move, pvPreview.stepIndex + 1, USER_COLOR));
       }
-    } else {
-      for (let p = currentPly + 1; p <= Math.min(REVIEW_DATA.moves.length, currentPly + 2); p++) {
-        const t = (COACH_BUNDLE.scripts && COACH_BUNDLE.scripts[String(p)]) || (p > 0 ? REVIEW_DATA.moves[p - 1].note : '');
-        if (t) lines.push(t);
-      }
+    } else if (currentPly + 1 <= REVIEW_DATA.moves.length) {
+      const p = currentPly + 1;
+      const t = (COACH_BUNDLE.scripts && COACH_BUNDLE.scripts[String(p)]) || REVIEW_DATA.moves[p - 1].note;
+      if (t) lines.push(t);
     }
     voiceEngine.prefetchLines(lines);
-  }, 350);
+  }, 950);
 }
 
 // ---------- Theme ----------
@@ -855,6 +869,15 @@ function renderArrows(threatArrowsCache = lastThreatArrows) {
   if (showThreats && !retryState && threatArrowsCache && threatArrowsCache.length) {
     threatArrowsCache.slice(0, 3).forEach(u => pushArrow(u, 'rgba(202, 52, 49, 0.82)', 'arrowHeadRed', 10, 0.82));
   }
+  if (activeMotifOverlay && activeMotifOverlay.arrows && activeMotifOverlay.arrows.length && !(retryState && !retryState.solved)) {
+    for (const ar of activeMotifOverlay.arrows) {
+      if (ar.style === 'cyan') pushArrow(ar.uci, 'rgba(45, 212, 191, 0.96)', 'arrowHeadCyan', 14, 0.95);
+      else if (ar.style === 'blue') pushArrow(ar.uci, 'rgba(59, 130, 246, 0.92)', 'arrowHeadBlue', 13, 0.92);
+      else if (ar.style === 'danger') pushArrow(ar.uci, 'rgba(202, 52, 49, 0.92)', 'arrowHeadRed', 14, 0.92);
+      else if (ar.style === 'gold') pushArrow(ar.uci, 'rgba(247, 198, 49, 0.96)', 'arrowHeadGold', 15, 0.95);
+      else if (ar.style === 'best') pushArrow(ar.uci, 'rgba(129, 182, 76, 0.95)', 'arrowHeadGreen', 15, 0.95);
+    }
+  }
   if (userArrows.length) {
     userArrows.forEach(u => pushArrow(u, 'rgba(245, 158, 11, 0.88)', 'arrowHeadOrange', 13, 0.88));
   }
@@ -891,6 +914,14 @@ function renderBoard(animateLanding = false, { animateKingEnd = false, glideFrom
   const hintFromSq = (retryState && !retryState.solved && retryState.hintLevel >= 1 && retryState.bestUci)
     ? retryState.bestUci.slice(0, 2)
     : null;
+  const motifOriginSqs = new Set();
+  const motifTargetSqs = new Set();
+  if (activeMotifOverlay && activeMotifOverlay.highlights && !(retryState && !retryState.solved)) {
+    for (const h of activeMotifOverlay.highlights) {
+      if (h.style === 'cyan') motifOriginSqs.add(h.sq);
+      else if (h.style === 'target') motifTargetSqs.add(h.sq);
+    }
+  }
 
   let pendingAnim = null;
 
@@ -922,6 +953,8 @@ function renderBoard(animateLanding = false, { animateKingEnd = false, glideFrom
     if (wrongDestSq && sq === wrongDestSq) extra += ' sq-wrong-flash';
     else if (interactiveRetry && retryState.selectedSq === sq) extra += ' sq-sel';
     else if (hintFromSq && sq === hintFromSq) extra += ' sq-hint-from';
+    else if (motifOriginSqs.has(sq)) extra += ' sq-motif-origin';
+    else if (motifTargetSqs.has(sq)) extra += ' sq-motif-target';
     else if (threats.hangingSquares.has(sq)) extra += ' sq-hang';
     if (interactiveRetry && retryLegalTargets.has(sq)) {
       extra += board[sq] ? ' sq-legal-cap' : ' sq-legal-dot';
@@ -1174,6 +1207,98 @@ function speakCurrentContext(delayMs = 0, onDone = null) {
   });
 }
 
+const TIP_ICON_SVG = '<svg viewBox="0 0 16 16" class="w-3.5 h-3.5 shrink-0 text-[#f6c42d] mt-[1px]" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M6.8 14h2.4M8 2a4.2 4.2 0 0 0-2.5 7.6c.5.4.8 1 .8 1.6V12h3.4v-.8c0-.6.3-1.2.8-1.6A4.2 4.2 0 0 0 8 2z"/></svg>';
+
+function clearMotifOverlay(shouldRender = false) {
+  const had = !!activeMotifOverlay;
+  activeMotifOverlay = null;
+  document.querySelectorAll('#coachText .coach-tok-active').forEach(el => el.classList.remove('coach-tok-active'));
+  const pill = document.getElementById('coachMotifPill');
+  if (pill) pill.classList.remove('ring-2', 'ring-[#2dd4bf]');
+  if (shouldRender && had) renderBoard(false);
+}
+
+function buildOverlayForToken(tokEl, move) {
+  if (!tokEl || !move) return null;
+  const kind = tokEl.dataset.tok || '';
+  const uci = tokEl.dataset.uci || '';
+  const sq = tokEl.dataset.sq || '';
+  const insVis = move.insight && move.insight.visuals ? move.insight.visuals : null;
+
+  if (kind === 'motif' || kind === 'refute') {
+    if (insVis && (insVis.arrows?.length || insVis.highlights?.length)) {
+      return { arrows: insVis.arrows || [], highlights: insVis.highlights || [] };
+    }
+    if (uci && uci.length >= 4) {
+      return { arrows: [{ uci, style: 'danger' }], highlights: [{ sq: uci.slice(2, 4), style: 'target' }] };
+    }
+  } else if (kind === 'best') {
+    const bu = uci || move.bu || '';
+    if (bu && bu.length >= 4) {
+      const arrows = [{ uci: bu, style: 'best' }];
+      const highlights = [{ sq: bu.slice(2, 4), style: 'cyan' }];
+      // If the best move itself creates a fork/pin/discovery (missed_fork etc.), include its target rays too!
+      if (insVis && move.insight && ['missed_fork', 'missed_discovered', 'missed_pin'].includes(move.insight.motifKey)) {
+        return { arrows: insVis.arrows || arrows, highlights: insVis.highlights || highlights };
+      }
+      return { arrows, highlights };
+    }
+  } else if (kind === 'sq' && sq) {
+    return { arrows: [], highlights: [{ sq, style: 'target' }] };
+  }
+  return null;
+}
+
+function setCoachBubble({ html = null, text = null, tip = '', borderColor = '' } = {}) {
+  const wrap = document.getElementById('coachBubbleWrap');
+  const textEl = document.getElementById('coachText');
+  const tipEl = document.getElementById('coachTip');
+  if (wrap) wrap.style.borderColor = borderColor;
+  if (textEl) {
+    const nextKey = html !== null ? `h:${html}` : (text !== null ? `t:${text}` : '');
+    if (nextKey && textEl.dataset.bubbleKey !== nextKey) {
+      textEl.dataset.bubbleKey = nextKey;
+      if (html !== null) textEl.innerHTML = html;
+      else textEl.textContent = text;
+      textEl.classList.remove('coach-text-in');
+      void textEl.offsetWidth;
+      textEl.classList.add('coach-text-in');
+    }
+  }
+  if (tipEl) {
+    if (tip) {
+      const tipHtml = `${TIP_ICON_SVG}<span>${escapeHtml(tip)}</span>`;
+      if (tipEl.innerHTML !== tipHtml) tipEl.innerHTML = tipHtml;
+      tipEl.classList.remove('hidden');
+    } else {
+      tipEl.innerHTML = '';
+      tipEl.classList.add('hidden');
+    }
+  }
+}
+
+function renderMotifPill(move, hidden = false) {
+  const pill = document.getElementById('coachMotifPill');
+  if (!pill) return;
+  const ins = (!hidden && move && move.insight && move.insight.motifLabel) ? move.insight : null;
+  if (!ins) {
+    pill.classList.add('hidden');
+    pill.textContent = '';
+    return;
+  }
+  const hasVis = !!(ins.visuals && ((ins.visuals.arrows && ins.visuals.arrows.length) || (ins.visuals.highlights && ins.visuals.highlights.length)));
+  const toneKey = ['good', 'warn', 'danger', 'info'].includes(ins.motifTone) ? ins.motifTone : 'info';
+
+  pill.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold leading-none border transition whitespace-nowrap motif-pill-${toneKey} ${hasVis ? 'cursor-pointer hover:brightness-110' : 'cursor-default'}`;
+  pill.innerHTML = hasVis
+    ? `<span>${escapeHtml(ins.motifLabel)}</span><span class="opacity-75 text-[9px]">↗</span>`
+    : `<span>${escapeHtml(ins.motifLabel)}</span>`;
+  pill.title = hasVis ? 'Click to highlight this pattern on the board' : ins.motifLabel;
+  if (activeMotifOverlay && activeMotifOverlay.locked && activeMotifOverlay.key === 'pill') {
+    pill.classList.add('ring-2', 'ring-[#2dd4bf]');
+  }
+}
+
 function syncPvControlsUi() {
   const move = getActiveMove();
   const btnPreview = document.getElementById('btnPreviewLine');
@@ -1206,24 +1331,26 @@ function syncPvControlsUi() {
     btnAuto.innerHTML = pvAutoRunning ? UI_ICONS.pause : 'Auto';
     btnAuto.title = pvAutoRunning ? 'Pause auto-play (Space)' : 'Voice-synced auto-play line (Space)';
 
-    const textEl = document.getElementById('coachText');
     const stepTxt = buildPvStepText(move, pvPreview.stepIndex, USER_COLOR);
-    if (stepTxt) textEl.textContent = stepTxt;
-    textEl.style.borderColor = 'rgba(129, 182, 76, 0.55)';
+    if (stepTxt) setCoachBubble({ text: stepTxt, tip: '', borderColor: 'rgba(129, 182, 76, 0.65)' });
+    renderMotifPill(move, true);
 
     lblEl.textContent = 'LINE';
     lblEl.className = 'px-1.5 py-0.5 rounded bg-[#81b64c] text-[#111] font-extrabold text-[10px] shrink-0 mr-0.5';
   } else {
     pvCtrl.classList.add('hidden');
     btnPreview.classList.toggle('hidden', !hasPvLine);
-    const textEl = document.getElementById('coachText');
     if (retryState && retryState.solved && retryState.lastFeedback) {
-      textEl.textContent = retryState.lastFeedback;
-      textEl.style.borderColor = 'rgba(129, 182, 76, 0.55)';
+      setCoachBubble({ text: retryState.lastFeedback, tip: '', borderColor: 'rgba(129, 182, 76, 0.65)' });
     } else {
-      textEl.textContent = (COACH_BUNDLE.scripts && COACH_BUNDLE.scripts[String(move.p)]) || move.note;
-      textEl.style.borderColor = '';
+      const vis = COACH_BUNDLE.visuals && COACH_BUNDLE.visuals[String(move.p)];
+      if (vis && vis.html) {
+        setCoachBubble({ html: vis.html, tip: vis.tip || '', borderColor: '' });
+      } else {
+        setCoachBubble({ text: (COACH_BUNDLE.scripts && COACH_BUNDLE.scripts[String(move.p)]) || move.note, tip: '', borderColor: '' });
+      }
     }
+    renderMotifPill(move, false);
     lblEl.textContent = playedBest ? 'Next:' : 'Best:';
     lblEl.className = 'font-semibold text-[#81b64c] shrink-0 mr-0.5';
   }
@@ -1244,14 +1371,6 @@ function syncPvControlsUi() {
   refreshAvatarEmotion();
 }
 
-function setCoachTextAnimated(el, nextText) {
-  if (!el || el.textContent === nextText) return;
-  el.textContent = nextText;
-  el.classList.remove('coach-text-in');
-  void el.offsetWidth;
-  el.classList.add('coach-text-in');
-}
-
 function renderCoachCard() {
   if (!REVIEW_DATA) return;
   const move = getActiveMove();
@@ -1259,7 +1378,6 @@ function renderCoachCard() {
   const title = document.getElementById('coachTitle');
   const meta = document.getElementById('coachMeta');
   const evalPill = document.getElementById('coachEvalPill');
-  const text = document.getElementById('coachText');
   const bestInline = document.getElementById('bestLineInline');
   const bestMoves = document.getElementById('bestLineMoves');
   const btnPreview = document.getElementById('btnPreviewLine');
@@ -1274,8 +1392,13 @@ function renderCoachCard() {
     title.textContent = 'Match Overview · Press → to begin';
     meta.textContent = `${REVIEW_DATA.opening.eco} · ${REVIEW_DATA.opening.name}`;
     evalPill.textContent = REVIEW_DATA.start_eval.str;
-    text.textContent = (COACH_BUNDLE.scripts && COACH_BUNDLE.scripts['0']) || 'Welcome to the game review.';
-    text.style.borderColor = '';
+    const ov = COACH_BUNDLE.visuals && COACH_BUNDLE.visuals['0'];
+    setCoachBubble({
+      html: ov && ov.html ? ov.html : escapeHtml((COACH_BUNDLE.scripts && COACH_BUNDLE.scripts['0']) || 'Welcome to the game review.'),
+      tip: ov ? (ov.tip || '') : '',
+      borderColor: ''
+    });
+    renderMotifPill(null, true);
     bestInline.classList.add('hidden');
     btnPreview.classList.add('hidden');
     pvCtrl.classList.add('hidden');
@@ -1303,9 +1426,17 @@ function renderCoachCard() {
   const maskSpoiler = !!(retryState && !retryState.solved);
   if (maskSpoiler) {
     lastRenderedCoachPly = null;
-    setCoachTextAnimated(text, retryState.lastFeedback
-      || `Your turn! Find ${move.c === 'w' ? 'White' : 'Black'}'s strongest move on the board: click or drag a piece.`);
-    text.style.borderColor = (retryState.wrongCount || 0) >= 3 ? 'rgba(202, 52, 49, 0.55)' : '';
+    title.textContent = retryState.fromThinkFirst
+      ? `Think First · Move ${move.n}`
+      : `Retry Drill · Move ${move.n}`;
+    evalPill.textContent = move.eb;
+    setCoachBubble({
+      text: retryState.lastFeedback
+        || `Your turn! Find ${move.c === 'w' ? 'White' : 'Black'}'s strongest move on the board: click or drag a piece.`,
+      tip: '',
+      borderColor: (retryState.wrongCount || 0) >= 3 ? 'rgba(202, 52, 49, 0.55)' : 'rgba(27, 172, 166, 0.55)'
+    });
+    renderMotifPill(null, true);
     bestInline.classList.add('hidden');
     btnPreview.classList.add('hidden');
     pvCtrl.classList.add('hidden');
@@ -1315,10 +1446,18 @@ function renderCoachCard() {
     return;
   }
 
-  setCoachTextAnimated(text, (retryState && retryState.solved && retryState.lastFeedback)
-    ? retryState.lastFeedback
-    : ((COACH_BUNDLE.scripts && COACH_BUNDLE.scripts[String(move.p)]) || move.note));
-  text.style.borderColor = (retryState && retryState.solved) ? 'rgba(129, 182, 76, 0.55)' : '';
+  if (retryState && retryState.solved && retryState.lastFeedback) {
+    setCoachBubble({ text: retryState.lastFeedback, tip: '', borderColor: 'rgba(129, 182, 76, 0.65)' });
+  } else {
+    const vis = COACH_BUNDLE.visuals && COACH_BUNDLE.visuals[String(move.p)];
+    if (vis && vis.html) {
+      setCoachBubble({ html: vis.html, tip: vis.tip || '', borderColor: '' });
+    } else {
+      setCoachBubble({ text: (COACH_BUNDLE.scripts && COACH_BUNDLE.scripts[String(move.p)]) || move.note, tip: '', borderColor: '' });
+    }
+  }
+  renderMotifPill(move, false);
+
   const playedBest = (move.bu === move.u) || move.s.endsWith('#');
   const hasPvLine = !move.s.endsWith('#') && move.pv && move.pv.length > (playedBest ? 1 : 0) && move.cl !== 'book';
   const isRetryable = ['mistake', 'miss', 'blunder'].includes(move.cl);
@@ -1539,6 +1678,136 @@ function updateDrillBadge() {
     : 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold bg-[#1baca6]/15 text-[#1baca6] border border-[#1baca6]/35 hover:bg-[#1baca6]/25 transition cursor-pointer tabular-nums';
 }
 
+function setLeftTab(tabName) {
+  leftTab = tabName === 'insights' ? 'insights' : 'summary';
+  document.querySelectorAll('.left-tab-btn').forEach(btn => {
+    const active = btn.dataset.leftTab === leftTab;
+    btn.className = active
+      ? 'left-tab-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer transition'
+      : 'left-tab-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-[var(--content)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition';
+  });
+  document.getElementById('panelSummary')?.classList.toggle('hidden', leftTab !== 'summary');
+  document.getElementById('panelInsights')?.classList.toggle('hidden', leftTab !== 'insights');
+  const dotEl = document.getElementById('insightsLeakDot');
+  if (dotEl && REVIEW_DATA?.insights) {
+    dotEl.classList.toggle('hidden', leftTab === 'insights' || REVIEW_DATA.insights.buckets.length === 0);
+  }
+}
+
+function renderInsightsPanel() {
+  const wrap = document.getElementById('panelInsights');
+  const acplEl = document.getElementById('acplReadout');
+  const dotEl = document.getElementById('insightsLeakDot');
+  if (!wrap) return;
+
+  if (!REVIEW_DATA || !REVIEW_DATA.insights) {
+    if (acplEl) acplEl.textContent = '';
+    if (dotEl) dotEl.classList.add('hidden');
+    wrap.innerHTML = '<div class="text-xs text-[var(--muted-foreground)] py-8 text-center">Load a game to view ACPL, phase precision bars, error diagnosis, and personalized study focus.</div>';
+    return;
+  }
+
+  const ins = REVIEW_DATA.insights;
+  if (acplEl) {
+    acplEl.textContent = `ACPL ${ins.wAcpl} / ${ins.bAcpl}`;
+    acplEl.title = `Average Centipawn Loss: White ${ins.wAcpl} · Black ${ins.bAcpl} (lower is sharper)`;
+  }
+  if (dotEl) dotEl.classList.toggle('hidden', ins.buckets.length === 0);
+
+  const phases = [
+    { key: 'opening', label: 'Opening' },
+    { key: 'middlegame', label: 'Middlegame' },
+    { key: 'endgame', label: 'Endgame' }
+  ];
+
+  const phaseBarsHtml = phases.map(ph => {
+    const wp = REVIEW_DATA.white.phases[ph.key];
+    const bp = REVIEW_DATA.black.phases[ph.key];
+    const wVal = (wp && wp.icon !== 'none' && Number.isFinite(wp.accuracy)) ? wp.accuracy : null;
+    const bVal = (bp && bp.icon !== 'none' && Number.isFinite(bp.accuracy)) ? bp.accuracy : null;
+    const barColor = (v) => v >= 85 ? '#81b64c' : (v >= 70 ? '#96c93d' : (v >= 55 ? '#f59933' : '#ca3431'));
+    return `
+      <div class="space-y-1">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="font-semibold text-[var(--foreground)]">${ph.label}</span>
+          <span class="font-mono tabular-nums text-[var(--muted-foreground)]">${wVal !== null ? `${wVal.toFixed(0)}%` : '—'} · ${bVal !== null ? `${bVal.toFixed(0)}%` : '—'}</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <div class="phase-bar-track" title="White ${ph.label}: ${wVal !== null ? wVal.toFixed(1) + '%' : 'N/A'}">
+            <div class="phase-bar-fill" style="width:${wVal !== null ? Math.max(4, Math.min(100, wVal)) : 0}%;background:${wVal !== null ? barColor(wVal) : 'transparent'}"></div>
+          </div>
+          <div class="phase-bar-track" title="Black ${ph.label}: ${bVal !== null ? bVal.toFixed(1) + '%' : 'N/A'}">
+            <div class="phase-bar-fill" style="width:${bVal !== null ? Math.max(4, Math.min(100, bVal)) : 0}%;background:${bVal !== null ? barColor(bVal) : 'transparent'}"></div>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  const scopeLabel = USER_COLOR === 'w'
+    ? `White (${REVIEW_DATA.white.name})`
+    : (USER_COLOR === 'b' ? `Black (${REVIEW_DATA.black.name})` : 'Both Sides');
+
+  const bucketsHtml = ins.buckets.length
+    ? ins.buckets.map(b => `
+        <button data-bucket="${b.key}" type="button" class="insight-bucket-btn w-full text-left px-2 py-1.5 rounded-md bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] transition cursor-pointer flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${b.color}"></span>
+              <span class="truncate">${escapeHtml(b.label)}</span>
+            </div>
+            <div class="text-[10.5px] text-[var(--muted-foreground)] truncate">${escapeHtml(b.desc)}</div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded text-[11px] font-extrabold tabular-nums shrink-0" style="background:${b.color}22;color:${b.color}">${b.plies.length}</span>
+        </button>`).join('')
+    : '<div class="px-2.5 py-2 rounded-md bg-[#81b64c]/12 border border-[#81b64c]/35 text-xs text-[#81b64c] font-semibold">Zero major error patterns detected in this match.</div>';
+
+  const focusHtml = ins.focusTips.map((t, i) => `
+    <div class="px-2 py-1.5 rounded-md bg-[var(--content)]/80 border border-[var(--border)]/80 space-y-0.5">
+      <div class="text-[11px] font-bold text-[var(--foreground)]">${i + 1}. ${escapeHtml(t.title)}</div>
+      <div class="text-[10.5px] leading-snug text-[var(--muted-foreground)]">${escapeHtml(t.body)}</div>
+    </div>`).join('');
+
+  const drillCtaHtml = DRILL_PLIES.length > 0
+    ? `<button id="btnInsightsDrill" type="button" class="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-extrabold bg-[#1baca6] text-white hover:brightness-110 transition cursor-pointer shadow-sm">
+        ${UI_ICONS.drill}<span>Drill Your Mistakes (${solvedDrills.size}/${DRILL_PLIES.length})</span>
+      </button>`
+    : '';
+
+  wrap.innerHTML = `
+    <div class="grid grid-cols-2 gap-1.5 text-center">
+      <div class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)]">
+        <div class="text-[10px] font-semibold text-[var(--muted-foreground)] truncate">${escapeHtml(REVIEW_DATA.white.name)} ACPL</div>
+        <div class="text-sm font-extrabold tabular-nums text-[var(--foreground)]">${ins.wAcpl}</div>
+      </div>
+      <div class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)]">
+        <div class="text-[10px] font-semibold text-[var(--muted-foreground)] truncate">${escapeHtml(REVIEW_DATA.black.name)} ACPL</div>
+        <div class="text-sm font-extrabold tabular-nums text-[var(--foreground)]">${ins.bAcpl}</div>
+      </div>
+    </div>
+
+    <div class="space-y-1.5 pt-1 border-t border-[var(--border)]">
+      <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
+        <span>Phase Precision</span>
+        <span>White · Black</span>
+      </div>
+      ${phaseBarsHtml}
+    </div>
+
+    <div class="space-y-1 pt-1 border-t border-[var(--border)]">
+      <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
+        <span>Error Diagnosis</span>
+        <span class="truncate max-w-[120px]">${escapeHtml(scopeLabel)}</span>
+      </div>
+      <div class="space-y-1">${bucketsHtml}</div>
+    </div>
+
+    <div class="space-y-1 pt-1 border-t border-[var(--border)]">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">Study Focus</div>
+      <div class="space-y-1">${focusHtml}</div>
+      ${drillCtaHtml}
+    </div>`;
+}
+
 function renderSummaryPanels() {
   if (!REVIEW_DATA) return;
   document.getElementById('openingSubtitle').textContent =
@@ -1611,6 +1880,8 @@ function renderSummaryPanels() {
   });
 
   updateDrillBadge();
+  renderInsightsPanel();
+  setLeftTab(leftTab);
 }
 
 function buildMovesList() {
@@ -1860,6 +2131,7 @@ function goToPly(ply, shouldStopPlay = true, playSfx = true, shouldSpeak = true,
   const prevPly = currentPly;
   stopPvAuto();
   clearRetrySnapTimer();
+  clearMotifOverlay(false);
   pvPreview = null;
   hoverPvIdx = null;
   retryState = null;
@@ -1871,6 +2143,24 @@ function goToPly(ply, shouldStopPlay = true, playSfx = true, shouldSpeak = true,
   currentPly = clamped;
   const steppedForward = (currentPly > prevPly && currentPly > 0);
   const activeMove = getActiveMove();
+
+  // Think First (Active Recall): challenge user on unsolved mistakes BEFORE showing spoilers or engine arrows!
+  if (
+    thinkFirst &&
+    steppedForward &&
+    !isAutoPlaying &&
+    shouldSpeak &&
+    activeMove &&
+    DRILL_PLIES.includes(currentPly) &&
+    !solvedDrills.has(currentPly)
+  ) {
+    document.getElementById('plyCounter').textContent = `${currentPly} / ${REVIEW_DATA.moves.length}`;
+    renderEvalBar();
+    updateGraphPlayhead();
+    updateActiveMoveRow();
+    startRetry({ fromThinkFirst: true });
+    return;
+  }
   const capInfo = (playSfx && steppedForward && activeMove)
     ? findCapturedPieceOnMove(getParsedBoard(getFenBeforePly(currentPly)), activeMove.u)
     : null;
@@ -1995,12 +2285,13 @@ function syncRetryHintButtonUi() {
   }
 }
 
-function startRetry() {
+function startRetry({ fromThinkFirst = false } = {}) {
   const move = getActiveMove();
   if (!move || !move.bu || move.bu.length < 4) return;
   stopPlay();
   exitPvPreview();
   clearRetrySnapTimer();
+  clearMotifOverlay(false);
   userHighlights.clear();
   userArrows = [];
   voiceEngine.stop();
@@ -2014,6 +2305,7 @@ function startRetry() {
     playedSan: move.s || '',
     bestUci: move.bu,
     bestSan: move.bs,
+    fromThinkFirst: !!fromThinkFirst,
     legalByUci4: byUci4,
     legalTargetsByFrom: targetsByFrom,
     selectedSq: null,
@@ -2028,22 +2320,30 @@ function startRetry() {
   banner.classList.remove('hidden');
   banner.style.borderColor = '#1baca6';
   banner.style.background = 'rgba(27, 172, 166, 0.16)';
-  document.getElementById('retryBannerText').textContent =
-    `Find ${move.c === 'w' ? 'White' : 'Black'}'s best move (click or drag piece)`;
+  document.getElementById('retryBannerText').textContent = fromThinkFirst
+    ? `Think First: Find ${move.c === 'w' ? 'White' : 'Black'}'s strongest move (or click Reveal)`
+    : `Find ${move.c === 'w' ? 'White' : 'Black'}'s best move (click or drag piece)`;
   document.getElementById('retryNextDrill').classList.add('hidden');
+  const exitBtn = document.getElementById('retryExit');
+  if (exitBtn) exitBtn.textContent = 'Reveal';
   syncRetryHintButtonUi();
   renderCoachCard();
   renderBoard();
+  if (fromThinkFirst && voiceEngine.enabled) {
+    voiceEngine.speak(`Pause here. Can you spot ${move.c === 'w' ? 'White' : 'Black'}'s strongest move?`, { delayMs: 80, emotionKey: 'calculating' });
+  }
 }
 
 function exitRetry() {
   if (!retryState) return;
+  const wasThinkFirstUnsolved = !!(retryState.fromThinkFirst && !retryState.solved);
   clearRetrySnapTimer();
   retryState = null;
   voiceEngine.stop();
   document.getElementById('retryBanner')?.classList.add('hidden');
   renderCoachCard();
   renderBoard();
+  if (wasThinkFirstUnsolved) speakCurrentContext(60);
 }
 
 function submitRetryAttempt(fromSq, toSq) {
@@ -2078,10 +2378,13 @@ function submitRetryAttempt(fromSq, toSq) {
     retryState.wrongPreviewUci = null;
     if (DRILL_PLIES.includes(currentPly)) solvedDrills.add(currentPly);
     updateDrillBadge();
+    renderInsightsPanel();
     banner.style.borderColor = '#81b64c';
     banner.style.background = 'rgba(129, 182, 76, 0.16)';
     bannerText.textContent = `✓ Correct! ${retryState.bestSan} is Stockfish 19's best move!`;
     document.getElementById('retryNextDrill').classList.toggle('hidden', solvedDrills.size >= DRILL_PLIES.length);
+    const exitBtn = document.getElementById('retryExit');
+    if (exitBtn) exitBtn.textContent = 'Done';
     syncRetryHintButtonUi();
 
     const allCleared = DRILL_PLIES.length > 1 && solvedDrills.size >= DRILL_PLIES.length;
@@ -2264,9 +2567,13 @@ function renderEmptyState() {
   document.getElementById('coachTitle').textContent = 'Ready to Review';
   document.getElementById('coachMeta').textContent = 'Paste a PGN or import from Chess.com / Lichess';
   document.getElementById('coachEvalPill').textContent = '0.0';
-  const coachText = document.getElementById('coachText');
-  coachText.textContent = 'Load any chess game to run full Stockfish 19 analysis with move-by-move spoken coaching, interactive line previews, and mistake drills.';
-  coachText.style.borderColor = '';
+  setCoachBubble({
+    text: 'Load any chess game to run full Stockfish 19 analysis with tactical motif explanations, spoken GM coaching, interactive line previews, and mistake drills.',
+    tip: '',
+    borderColor: ''
+  });
+  renderMotifPill(null, true);
+  clearMotifOverlay(false);
   document.getElementById('btnStartReviewInline').classList.remove('hidden');
   document.getElementById('btnSpeakNow').classList.add('hidden');
   document.getElementById('btnRetry').classList.add('hidden');
@@ -2306,6 +2613,8 @@ function renderEmptyState() {
     </div>`;
   }).join('');
   updateDrillBadge();
+  renderInsightsPanel();
+  setLeftTab('summary');
 
   // Move sheet empty prompt
   document.querySelectorAll('.move-filter').forEach(btn => {
@@ -2345,11 +2654,15 @@ function loadReview(review, coachBundle, userColor = 'w', startPly = 0) {
   lastRenderedCoachPly = null;
 
   REVIEW_DATA = review;
-  COACH_BUNDLE = (!coachBundle || coachBundle.source === 'built-in') ? generateBuiltInCoachBundle(review, userColor) : coachBundle;
+  COACH_BUNDLE = (!coachBundle || coachBundle.source === 'built-in' || !coachBundle.visuals || !review.insights)
+    ? generateBuiltInCoachBundle(review, userColor)
+    : coachBundle;
   USER_COLOR = userColor;
   flipped = (USER_COLOR === 'b');
   solvedDrills = new Set();
   classCycleIdx = {};
+  bucketCycleIdx = {};
+  clearMotifOverlay(false);
   lastKingEndAnimatedPly = -1;
   const fxLayer = document.getElementById('boardFxLayer');
   if (fxLayer) fxLayer.innerHTML = '';
@@ -2833,11 +3146,15 @@ function openSettingsModal() {
   if (!getActiveModalEl()) lastFocusedBeforeModal = document.activeElement;
   closeModals();
   document.getElementById('setDefaultDepth').value = String(settings.depth || 16);
+  const setVoicePreset = document.getElementById('setVoicePreset');
+  if (setVoicePreset) setVoicePreset.value = settings.voicePreset || DEFAULT_VOICE_PRESET;
   document.getElementById('setVoiceSpeed').value = String(voiceSpeed);
   document.getElementById('setVoiceVolume').value = String(settings.voiceVolume);
   document.getElementById('setVoiceVolumeVal').textContent = `${settings.voiceVolume}%`;
   document.getElementById('setShowBestArrow').checked = showBestArrow;
   document.getElementById('setShowThreats').checked = showThreats;
+  const setTf = document.getElementById('setThinkFirst');
+  if (setTf) setTf.checked = thinkFirst;
   document.getElementById('setSoundOn').checked = soundOn;
   syncHistoryBadges();
   const modal = document.getElementById('settingsModal');
@@ -2891,7 +3208,9 @@ function syncToolbarTogglesUi() {
 
   const sfxBtn = document.getElementById('btnSound');
   if (sfxBtn) {
-    sfxBtn.innerHTML = soundOn ? `${UI_ICONS.sfxOn}<span>SFX</span>` : `${UI_ICONS.sfxOff}<span>Muted</span>`;
+    sfxBtn.innerHTML = soundOn
+      ? `${UI_ICONS.sfxOn}<span class="hidden min-[1080px]:inline">SFX</span>`
+      : `${UI_ICONS.sfxOff}<span class="hidden min-[1080px]:inline">Muted</span>`;
     sfxBtn.style.opacity = soundOn ? '1' : '0.6';
   }
 
@@ -2902,9 +3221,18 @@ function syncToolbarTogglesUi() {
       : 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] cursor-pointer transition';
   }
 
+  const tfBtn = document.getElementById('btnThinkFirst');
+  if (tfBtn) {
+    tfBtn.className = thinkFirst
+      ? 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold bg-[#1baca6]/20 text-[#2dd4bf] border border-[#1baca6]/55 cursor-pointer transition'
+      : 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:border-[#1baca6] cursor-pointer transition';
+  }
+
   const arBtn = document.getElementById('btnArrowTop');
   if (arBtn) {
-    arBtn.innerHTML = showBestArrow ? `${UI_ICONS.arrow}<span>Best Arrow</span>` : `${UI_ICONS.arrow}<span>Arrow: OFF</span>`;
+    arBtn.innerHTML = showBestArrow
+      ? `${UI_ICONS.arrow}<span class="hidden min-[1080px]:inline">Best Arrow</span><span class="min-[1080px]:hidden">Arrow</span>`
+      : `${UI_ICONS.arrow}<span class="hidden min-[1080px]:inline">Arrow: OFF</span><span class="min-[1080px]:hidden">Off</span>`;
     arBtn.className = showBestArrow
       ? 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold bg-[#81b64c]/15 text-[#81b64c] border border-[#81b64c]/40 hover:bg-[#81b64c]/25 transition cursor-pointer'
       : 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] transition cursor-pointer';
@@ -3020,6 +3348,27 @@ function bindEvents() {
     document.getElementById('importDepthSelect').value = String(settings.depth);
     saveSettings(settings);
   });
+  document.getElementById('setVoicePreset')?.addEventListener('change', (e) => {
+    settings.voicePreset = e.target.value || DEFAULT_VOICE_PRESET;
+    voiceEngine.setVoicePreset(settings.voicePreset);
+    saveSettings(settings);
+  });
+  document.getElementById('btnTestVoice')?.addEventListener('click', () => {
+    const btn = document.getElementById('btnTestVoice');
+    if (!voiceEngine.enabled) {
+      voiceEngine.enabled = true;
+      syncVoiceToggleUi();
+    }
+    if (btn) btn.textContent = 'Loading...';
+    voiceEngine.speak('Queen to D six walks straight into E five, a pawn fork hitting your queen and knight.', {
+      delayMs: 0,
+      emotionKey: 'calm',
+      onDone: () => { if (btn) btn.textContent = 'Test Voice'; }
+    });
+    setTimeout(() => {
+      if (btn && btn.textContent === 'Loading...' && voiceEngine.speaking) btn.textContent = 'Speaking...';
+    }, 350);
+  });
   document.getElementById('setVoiceSpeed').addEventListener('change', (e) => {
     voiceSpeed = parseFloat(e.target.value) || 1.0;
     settings.voiceSpeed = voiceSpeed;
@@ -3046,6 +3395,12 @@ function bindEvents() {
     settings.showThreats = showThreats;
     syncToolbarTogglesUi();
     renderBoard();
+    saveSettings(settings);
+  });
+  document.getElementById('setThinkFirst')?.addEventListener('change', (e) => {
+    thinkFirst = !!e.target.checked;
+    settings.thinkFirst = thinkFirst;
+    syncToolbarTogglesUi();
     saveSettings(settings);
   });
   document.getElementById('setSoundOn').addEventListener('change', (e) => {
@@ -3142,6 +3497,12 @@ function bindEvents() {
     saveSettings(settings);
     renderBoard();
   });
+  document.getElementById('btnThinkFirst')?.addEventListener('click', () => {
+    thinkFirst = !thinkFirst;
+    settings.thinkFirst = thinkFirst;
+    syncToolbarTogglesUi();
+    saveSettings(settings);
+  });
   document.getElementById('btnArrowTop').addEventListener('click', () => {
     showBestArrow = !showBestArrow;
     settings.showBestArrow = showBestArrow;
@@ -3227,6 +3588,82 @@ function bindEvents() {
   document.getElementById('btnPvNextRight').addEventListener('click', () => stepPv(1));
   document.getElementById('btnPvAutoRight').addEventListener('click', togglePvAuto);
   document.getElementById('btnPvExitRight').addEventListener('click', exitPvPreview);
+
+  // Interactive Motif Pill & Dual-Coding Clickable Coach Tokens (hover previews, click locks/toggles!)
+  const motifPillEl = document.getElementById('coachMotifPill');
+  motifPillEl?.addEventListener('click', () => {
+    const move = getActiveMove();
+    const vis = move?.insight?.visuals;
+    if (!vis || (!vis.arrows?.length && !vis.highlights?.length)) return;
+    if (activeMotifOverlay && activeMotifOverlay.locked && activeMotifOverlay.key === 'pill') {
+      clearMotifOverlay(true);
+    } else {
+      clearMotifOverlay(false);
+      activeMotifOverlay = { arrows: vis.arrows || [], highlights: vis.highlights || [], locked: true, key: 'pill' };
+      motifPillEl.classList.add('ring-2', 'ring-[#2dd4bf]');
+      renderBoard(false);
+    }
+  });
+  motifPillEl?.addEventListener('mouseenter', () => {
+    if (activeMotifOverlay && activeMotifOverlay.locked) return;
+    const move = getActiveMove();
+    const vis = move?.insight?.visuals;
+    if (!vis || (!vis.arrows?.length && !vis.highlights?.length)) return;
+    activeMotifOverlay = { arrows: vis.arrows || [], highlights: vis.highlights || [], locked: false, key: 'pill' };
+    renderBoard(false);
+  });
+  motifPillEl?.addEventListener('mouseleave', () => {
+    if (activeMotifOverlay && !activeMotifOverlay.locked) clearMotifOverlay(true);
+  });
+
+  const coachTextEl = document.getElementById('coachText');
+  coachTextEl?.addEventListener('click', (e) => {
+    const tok = e.target.closest('.coach-tok');
+    if (!tok) return;
+    const move = getActiveMove();
+    const overlay = buildOverlayForToken(tok, move);
+    if (!overlay) return;
+    const tokKey = `${tok.dataset.tok || ''}:${tok.dataset.uci || ''}:${tok.dataset.sq || ''}:${tok.textContent}`;
+    if (activeMotifOverlay && activeMotifOverlay.locked && activeMotifOverlay.key === tokKey) {
+      clearMotifOverlay(true);
+    } else {
+      clearMotifOverlay(false);
+      activeMotifOverlay = { ...overlay, locked: true, key: tokKey };
+      tok.classList.add('coach-tok-active');
+      renderBoard(false);
+    }
+  });
+  coachTextEl?.addEventListener('mouseover', (e) => {
+    if (activeMotifOverlay && activeMotifOverlay.locked) return;
+    const tok = e.target.closest('.coach-tok');
+    if (!tok) return;
+    const move = getActiveMove();
+    const overlay = buildOverlayForToken(tok, move);
+    if (!overlay) return;
+    activeMotifOverlay = { ...overlay, locked: false, key: 'hover' };
+    renderBoard(false);
+  });
+  coachTextEl?.addEventListener('mouseout', (e) => {
+    if (!e.target.closest('.coach-tok')) return;
+    if (activeMotifOverlay && !activeMotifOverlay.locked) clearMotifOverlay(true);
+  });
+
+  // Bottom-Left Summary | Insights Tabs & Insights Click Actions
+  document.querySelectorAll('.left-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => setLeftTab(btn.dataset.leftTab));
+  });
+  document.getElementById('panelInsights')?.addEventListener('click', (e) => {
+    const drillBtn = e.target.closest('#btnInsightsDrill');
+    if (drillBtn) { jumpToNextDrill(); return; }
+    const bucketBtn = e.target.closest('.insight-bucket-btn');
+    if (!bucketBtn || !REVIEW_DATA?.insights) return;
+    const bKey = bucketBtn.dataset.bucket;
+    const bucket = REVIEW_DATA.insights.buckets.find(b => b.key === bKey);
+    if (!bucket || !bucket.plies.length) return;
+    const idx = (bucketCycleIdx[bKey] || 0) % bucket.plies.length;
+    bucketCycleIdx[bKey] = idx + 1;
+    goToPly(bucket.plies[idx]);
+  });
 
   // Best line inline token clicks & hover
   const bestLineMoves = document.getElementById('bestLineMoves');
@@ -3519,6 +3956,7 @@ function bindEvents() {
     else if (e.key === 'f' || e.key === 'F') { flipped = !flipped; renderBoard(); renderEvalBar(); }
     else if (e.key === 'a' || e.key === 'A') document.getElementById('btnArrowTop').click();
     else if (e.key === 't' || e.key === 'T') document.getElementById('btnThreats').click();
+    else if (e.key === 'q' || e.key === 'Q') document.getElementById('btnThinkFirst')?.click();
     else if (e.key === 'v' || e.key === 'V') document.getElementById('btnCoachVoice').click();
     else if (e.key === 'd' || e.key === 'D') jumpToNextDrill();
     else if (e.key === 'k' || e.key === 'K') document.getElementById('btnNextKey')?.click();
@@ -3558,12 +3996,22 @@ function bindEvents() {
 // ---------- Boot ----------
 function init() {
   applyTheme(settings.theme);
+  voiceEngine.setVoicePreset(settings.voicePreset || DEFAULT_VOICE_PRESET);
   voiceEngine.setSpeed(voiceSpeed);
   voiceEngine.setVolume(settings.voiceVolume / 100);
   syncVoiceToggleUi();
   syncToolbarTogglesUi();
   voiceEngine.prewarm();
   prewarmBoardSfx();
+
+  // Synchronously unlock Web Audio on the very first user click/keypress so delayed speech never deadlocks!
+  const unlockOnce = () => {
+    voiceEngine.unlockAudio();
+    window.removeEventListener('pointerdown', unlockOnce, true);
+    window.removeEventListener('keydown', unlockOnce, true);
+  };
+  window.addEventListener('pointerdown', unlockOnce, { capture: true, passive: true });
+  window.addEventListener('keydown', unlockOnce, { capture: true, passive: true });
 
   const savedAvatar = safeGetStorage(STORAGE_KEYS.customAvatar);
   avatarCtrl.mount(savedAvatar);

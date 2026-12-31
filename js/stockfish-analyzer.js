@@ -543,8 +543,11 @@ export async function analyzePgnWithStockfish(rawPgn, options = {}) {
     const boardAfter = parseFenBoard(m.fen);
 
     const { sans: pvSan, ucis: pvUci } = uciLineToSan(m.fenBefore, before.pvUci || []);
+    const { sans: refPvSan, ucis: refPvUci } = uciLineToSan(m.fen, after.pvUci || []);
     const bestUci = pvUci[0] || before.bestUci || m.u;
     const bestSan = pvSan[0] || m.s;
+    const refUci = refPvUci[0] || after.bestUci || '';
+    const refSan = refPvSan[0] || '';
 
     const { cl, accOverride, accCap } = classifyMove({
       move: { ...m, bs: bestSan },
@@ -616,6 +619,8 @@ export async function analyzePgnWithStockfish(rawPgn, options = {}) {
       bs: bestSan,
       pv: pvSan,
       pvu: pvUci,
+      ru: refUci,
+      rs: refSan,
       d,
       motifs,
       note: ''
@@ -623,9 +628,17 @@ export async function analyzePgnWithStockfish(rawPgn, options = {}) {
   });
 
   const phaseAvg = (arr) => arr.length ? computeGameAccuracy(arr) : null;
+  const calcAcpl = (side) => {
+    const ms = movesOut.filter(m => m.c === side && m.cl !== 'book');
+    if (!ms.length) return 0;
+    const sum = ms.reduce((acc, m) => acc + Math.min(500, Math.max(0, m.cp || 0)), 0);
+    return Math.round(sum / ms.length);
+  };
 
   const wAcc = computeGameAccuracy(accList.w);
   const bAcc = computeGameAccuracy(accList.b);
+  const wAcpl = calcAcpl('w');
+  const bAcpl = calcAcpl('b');
   const wElo = parseInt(parsed.headers.WhiteElo, 10) || 0;
   const bElo = parseInt(parsed.headers.BlackElo, 10) || 0;
 
@@ -648,6 +661,7 @@ export async function analyzePgnWithStockfish(rawPgn, options = {}) {
       name: parsed.headers.White,
       elo: wElo || '—',
       accuracy: wAcc,
+      acpl: wAcpl,
       game_rating: estimateGameRating(wAcc, wElo, bElo),
       counts: countsW,
       phases: {
@@ -660,6 +674,7 @@ export async function analyzePgnWithStockfish(rawPgn, options = {}) {
       name: parsed.headers.Black,
       elo: bElo || '—',
       accuracy: bAcc,
+      acpl: bAcpl,
       game_rating: estimateGameRating(bAcc, bElo, wElo),
       counts: countsB,
       phases: {
